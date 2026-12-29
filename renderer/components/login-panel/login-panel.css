@@ -34,7 +34,7 @@
   margin-bottom: 26px;
 }
 
-.login-btn-google {
+.login-btn-primary {
   width: 100%;
   height: 44px;
   display: flex;
@@ -51,11 +51,11 @@
   box-sizing: border-box;
   transition: background 0.14s, border-color 0.14s;
 }
-.login-btn-google:hover:not(:disabled) {
+.login-btn-primary:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.05);
   border-color: rgba(255, 255, 255, 0.16);
 }
-.login-btn-google:disabled {
+.login-btn-primary:disabled {
   cursor: default;
   opacity: 0.72;
 }
@@ -98,29 +98,9 @@
   margin: 0 6px;
 }
 
-/* Estado "verificando conexión" antes de decidir el modo Google/código */
+/* Estado "verificando" antes de decidir entre crear clave o ingresarla */
 .login-spinner-standalone {
   margin-top: 8px;
-}
-
-/* Aviso de fallback sin internet */
-.login-subtitle-warn {
-  color: #f5b942;
-}
-
-/* Link secundario: "Sin internet? Iniciar con código" / "Reintentar conexión" */
-.login-link-alt {
-  margin-top: 14px;
-  background: none;
-  border: none;
-  padding: 0;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.42);
-  text-decoration: underline;
-  cursor: pointer;
-}
-.login-link-alt:hover {
-  color: rgba(255, 255, 255, 0.68);
 }
 
 /* Login manual por código de 6 dígitos */
@@ -150,8 +130,64 @@
 .login-code-input:disabled {
   opacity: 0.6;
 }
-.login-code-form .login-btn-google {
+.login-code-form .login-btn-primary {
   width: auto;
   padding: 0 18px;
   flex-shrink: 0;
+}
+
+/* Primer inicio (modo NVR): campos apilados con su etiqueta y botón debajo */
+.login-setup-form {
+  flex-direction: column;
+  gap: 12px;
+}
+.login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+.login-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.6);
+}
+.login-setup-form .login-code-input {
+  flex: none;
+  width: 100%;
+}
+.login-setup-form .login-btn-primary {
+  width: 100%;
+  margin-top: 4px;
+}
+
+/* Primera configuración del servidor (reporte 101) */
+.login-server-form { gap: 10px; }
+.login-text-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 9px;
+  color: #fff;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+.login-text-input:focus { outline: none; border-color: rgba(120, 170, 255, 0.6); }
+.login-text-input option { color: #111; }
+.login-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.62);
+  text-align: left;
+}
+.login-step { margin: 2px 0 8px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(160, 190, 255, 0.85); }
+.login-step-actions { display: flex; gap: 10px; align-items: stretch; margin-top: 6px; }
+.login-step-actions > button { margin-top: 0 !important; }
+.login-step-actions .login-btn-primary { flex: 1; }
+.login-btn-secondary {
+  height: 44px; padding: 0 18px; border-radius: 9px; cursor: pointer;
+  background: transparent; color: rgba(255, 255, 255, 0.8); border: 1px solid rgba(255, 255, 255, 0.15);
 }

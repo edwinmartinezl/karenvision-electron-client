@@ -1,0 +1,49 @@
+# Construye UNA sola versión del cliente para Linux (.deb y AppImage) y Windows (instalador .exe) con electron-builder.
+# Se lanza a mano (Actions → build → Run workflow) o al publicar una etiqueta v*. Los instaladores quedan como
+# artefactos del run; con una etiqueta también se adjuntan a un Release (borrador).
+name: build
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      - name: Linux (.deb + AppImage)
+        if: runner.os == 'Linux'
+        run: npx electron-builder --linux deb AppImage --publish never
+      - name: Windows (NSIS .exe)
+        if: runner.os == 'Windows'
+        run: npx electron-builder --windows nsis --publish never
+      - name: Sumas de verificación
+        shell: bash
+        run: cd dist && sha256sum *.deb *.AppImage *.exe 2>/dev/null > CHECKSUMS-${{ runner.os }}.txt || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: karenvision-client-${{ runner.os }}
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.exe
+            dist/CHECKSUMS-*.txt
+      - name: Release (borrador)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.exe
+            dist/CHECKSUMS-*.txt

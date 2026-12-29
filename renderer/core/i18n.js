@@ -1,4 +1,29 @@
+import { applyScreenLanguage } from "./i18n-dom.js";
+import { LOCAL_TRANSLATIONS } from "./i18n-local.js";
+
+// Respaldo propio: lo que manda el equipo gana, salvo los nombres de módulos y comandos,
+// que van con la lista de comandos de este cliente y por eso mandan los del cliente.
+function _conRespaldo(locale, remote) {
+  const local = LOCAL_TRANSLATIONS[locale] || {};
+  const propios = {};
+  for (const k of Object.keys(local)) {
+    if (k.startsWith("UI.COMMANDS.CMD.") || k.startsWith("UI.COMMANDS.MODULE.")) propios[k] = local[k];
+  }
+  return { ...local, ...(remote || {}), ...propios };
+}
+
 const DEFAULT_LOCALE = "es";
+// Último idioma aplicado: la pantalla de acceso (todavía sin sesión, sin poder
+// preguntarle al SDK) se muestra en ese idioma.
+const LAST_LOCALE_KEY = "kv.lastLocale";
+
+function _rememberLocale(locale) {
+  try { window.localStorage.setItem(LAST_LOCALE_KEY, locale); } catch (_) { /* sin almacenamiento */ }
+}
+
+function _lastLocale() {
+  try { return window.localStorage.getItem(LAST_LOCALE_KEY) || DEFAULT_LOCALE; } catch (_) { return DEFAULT_LOCALE; }
+}
 
 let _locale = DEFAULT_LOCALE;
 let _translations = {};
@@ -21,24 +46,22 @@ export function t(key, fallback, vars) {
 }
 
 /**
- * Carga las traducciones de `locale`: intenta el backend primero,
- * y si falla (sin red / sin sesión) cae al cache local en disco.
+ * Carga las traducciones de `locale`: intenta el backend primero (no
+ * necesita sesión) y si falla (sin red) cae al cache local en disco.
  * Devuelve `{ ok, source }` — source: "network" | "cache" | "none".
  */
 export async function loadTranslations(locale) {
   const target = locale || _locale || DEFAULT_LOCALE;
 
   try {
-    const resp = await window.kvClient?.apiRequest?.({
-      method: "GET",
-      path: "/system/locale/translations",
-      query: { locale: target }
-    });
+    const resp = await window.kvClient?.i18nFetch?.({ what: "translations", locale: target });
     if (resp?.ok && resp.data?.translations) {
-      _translations = resp.data.translations;
+      _translations = _conRespaldo(target, resp.data.translations);
       _locale = target;
       _loaded = true;
-      window.kvClient?.i18nWriteCache?.(target, _translations);
+      window.kvClient?.i18nWriteCache?.(target, resp.data.translations);
+      _rememberLocale(target);
+      applyScreenLanguage(target, _translations);
       return { ok: true, source: "network" };
     }
   } catch (_) {
@@ -48,9 +71,10 @@ export async function loadTranslations(locale) {
   try {
     const cached = await window.kvClient?.i18nReadCache?.(target);
     if (cached?.ok && cached.translations) {
-      _translations = cached.translations;
+      _translations = _conRespaldo(target, cached.translations);
       _locale = target;
       _loaded = true;
+      applyScreenLanguage(target, _translations);
       return { ok: true, source: "cache" };
     }
   } catch (_) {
@@ -61,17 +85,15 @@ export async function loadTranslations(locale) {
 }
 
 /**
- * Llamado una vez al arrancar la app: averigua el idioma activo
- * (si hay sesión) y precarga sus traducciones, best-effort. No bloquea
- * el primer render — mientras tanto, cada `t()` usa su fallback inline.
+ * Llamado al arrancar la app y otra vez al iniciar sesión: le pregunta el
+ * idioma activo al SDK (sin red usa el último aplicado) y carga sus
+ * traducciones, best-effort. No bloquea el primer
+ * render — mientras tanto, cada `t()` usa su fallback inline.
  */
 export async function bootstrapTranslations() {
-  let active = DEFAULT_LOCALE;
+  let active = _lastLocale();
   try {
-    const statusResp = await window.kvClient?.apiRequest?.({
-      method: "GET",
-      path: "/system/locale/status"
-    });
+    const statusResp = await window.kvClient?.i18nFetch?.({ what: "status" });
     if (statusResp?.ok && statusResp.data?.locale) {
       active = statusResp.data.locale;
     }

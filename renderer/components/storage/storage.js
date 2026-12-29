@@ -1,7 +1,9 @@
+import { formDialog, resultCard } from "../common/kv-ui.js";
+
 const _esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const MEDIUM_LABEL = { local: "Local", network: "Red", cloud: "Nube", unknown: "—" };
+const MEDIUM_LABEL = { local: "En este equipo", network: "En la red", cloud: "En la nube", unknown: "—" };
 const MEDIUM_ICON  = { local: "🖥", network: "🌐", cloud: "☁", unknown: "?" };
 const MEDIUM_CLASS = { local: "stor-med-local", network: "stor-med-network", cloud: "stor-med-cloud", unknown: "stor-med-unknown" };
 
@@ -37,7 +39,7 @@ export class StoragePanel {
     this._root.className = "stor-root";
     this._root.innerHTML = `
       <div class="stor-topbar">
-        <div class="stor-title">Almacenamiento</div>
+        <div class="stor-title">Espacio de grabación</div>
         <button class="stor-refresh-btn" title="Actualizar">↺</button>
       </div>
       <div class="stor-body">
@@ -78,7 +80,7 @@ export class StoragePanel {
     body.innerHTML = "";
 
     if (channels.length === 0) {
-      body.innerHTML = `<div class="stor-empty">No hay almacenamiento configurado</div>`;
+      body.innerHTML = `<div class="stor-empty">Aún no hay cámaras grabando. Agrega una cámara y aquí verás cuánto espacio usa.</div>`;
       return;
     }
 
@@ -89,7 +91,7 @@ export class StoragePanel {
       nvrEl.className = "stor-nvr-card";
       nvrEl.innerHTML = `
         <div class="stor-nvr-header">
-          <span class="stor-nvr-label">Total NVR</span>
+          <span class="stor-nvr-label">Espacio total del sistema</span>
           <span class="stor-nvr-nums">
             <span class="stor-used">${_fmt(nvr.used_bytes)}</span>
             <span class="stor-sep"> / </span>
@@ -113,7 +115,7 @@ export class StoragePanel {
     // ── Per-channel cards ──────────────────────────────────────────
     const section = document.createElement("div");
     section.className = "stor-section";
-    section.innerHTML = `<div class="stor-section-title">Por canal</div>`;
+    section.innerHTML = `<div class="stor-section-title">Por cámara</div>`;
 
     const grid = document.createElement("div");
     grid.className = "stor-grid";
@@ -132,9 +134,8 @@ export class StoragePanel {
       card.className = "stor-ch-card";
       card.innerHTML = `
         <div class="stor-ch-header">
-          <span class="stor-ch-num">Canal ${_esc(ch.channel)}</span>
-          ${cam?.name ? `<span class="stor-ch-name">${_esc(cam.name)}</span>` : ""}
-          <span class="stor-med-badge ${medCls}">${medIcon} ${medLabel}</span>
+          <span class="stor-ch-num" data-no-i18n>${_esc(cam?.name || ("Cámara " + ch.channel))}</span>
+          ${med !== "local" && med !== "unknown" ? `<span class="stor-med-badge ${medCls}">${medIcon} ${medLabel}</span>` : ""}
         </div>
 
         ${hasQuota ? `
@@ -151,12 +152,13 @@ export class StoragePanel {
         ` : `
           <div class="stor-ch-nums">
             <span class="stor-ch-used">${_fmt(ch.used_bytes)}</span>
-            <span class="stor-no-quota">Sin cuota asignada</span>
+            <span class="stor-no-quota">Aún sin límite de espacio</span>
           </div>
         `}
 
-        <div class="stor-ch-path" title="${_esc(path)}">${_esc(path)}</div>
+        <div class="stor-ch-act"><button type="button" class="kvu-btn stor-limit">${hasQuota ? "Cambiar espacio" : "Definir espacio"}</button></div>
       `;
+      card.querySelector(".stor-limit").addEventListener("click", () => this._cambiarEspacio(ch, cam, hasQuota));
 
       grid.appendChild(card);
       requestAnimationFrame(() => {
@@ -167,5 +169,25 @@ export class StoragePanel {
 
     section.appendChild(grid);
     body.appendChild(section);
+  }
+
+  async _cambiarEspacio(ch, cam, hasQuota) {
+    const nombre = cam?.name || `Cámara ${ch.channel}`;
+    const actualGB = ch.assigned_bytes ? Math.round(ch.assigned_bytes / 1e9) : 100;
+    const base = [25, 50, 100, 200, 500, 1000, 2000];
+    if (!base.includes(actualGB) && hasQuota) base.push(actualGB);
+    base.sort((a, b) => a - b);
+    const v = await formDialog({
+      title: `Espacio para «${nombre}»`,
+      text: "Es cuánto espacio puede usar esta cámara para guardar video. Cuando se llena, se borra lo más antiguo.",
+      fields: [{ key: "gb", label: "Espacio", type: "select", value: hasQuota ? actualGB : 100,
+        options: base.map((g) => ({ value: g, label: g >= 1000 ? `${g / 1000} TB` : `${g} GB` })) }],
+      ok: "Guardar" });
+    if (!v) return;
+    const res = await this._api({ method: "POST", path: hasQuota ? "/quota/change" : "/quota/set", body: { channel: ch.channel, size: `${v.gb}GB` } });
+    await this._load();
+    const body = this._root?.querySelector(".stor-body");
+    if (body) body.prepend(resultCard({ ok: res.ok, title: res.ok ? "Espacio guardado" : "No se pudo cambiar el espacio",
+      text: res.ok ? "" : (res.data?.message || "Revisa que el disco tenga ese espacio libre e inténtalo de nuevo.") }));
   }
 }

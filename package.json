@@ -1,29 +1,34 @@
 {
   "name": "karenvision-electron-client",
-  "version": "1.0.0",
-  "description": "Cliente de escritorio oficial y de referencia para KarenVision NVR",
-  "main": "main.js",
+  "productName": "KarenVision",
+  "version": "1.2.0",
+  "description": "Cliente de escritorio de KarenVision (NVR por software): video en vivo, reproducción, exportación de clips y administración por la API local.",
+  "license": "MIT",
   "author": {
     "name": "KarenVision",
-    "email": "soporte@karenvision.com"
+    "email": "noreply@localhost"
   },
-  "homepage": "https://nvr.karenvision.com",
-  "license": "MIT",
+  "homepage": "https://github.com/edwinmartinezl/karenvision-electron-client",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/edwinmartinezl/karenvision-electron-client.git"
+  },
+  "main": "main.js",
   "scripts": {
     "start": "electron .",
     "start:linux": "env -u ELECTRON_RUN_AS_NODE electron .",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
-    "dist:deb": "electron-builder --linux deb",
+    "dist:linux": "electron-builder --linux deb AppImage",
     "dist:win": "electron-builder --windows nsis"
   },
   "dependencies": {
-    "animejs": "^3.2.1",
-    "mpegts.js": "^1.8.0"
+    "animejs": "3.2.1",
+    "mpegts.js": "1.8.0"
   },
   "devDependencies": {
-    "electron": "^28.2.0",
-    "electron-builder": "^24.9.1"
+    "electron": "31.7.7",
+    "electron-builder": "24.13.3"
   },
   "build": {
     "appId": "com.karenvision.client",
@@ -31,18 +36,52 @@
     "directories": {
       "output": "dist"
     },
+    "files": [
+      "main.js",
+      "preload.js",
+      "splash_preload.js",
+      "main/**/*",
+      "renderer/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "asar": true,
     "linux": {
       "target": [
         "deb",
         "AppImage"
       ],
-      "category": "Video"
+      "category": "Video",
+      "maintainer": "KarenVision <noreply@localhost>",
+      "synopsis": "Cliente de escritorio de KarenVision"
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnss3",
+        "libxss1",
+        "libasound2 | libasound2t64"
+      ],
+      "artifactName": "KarenVision-${version}-linux-amd64.${ext}"
     },
     "win": {
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "KarenVision-${version}-win-x64.${ext}"
+    },
+    "appImage": {
+      "artifactName": "KarenVision-${version}-linux-x86_64.${ext}"
     }
   }
 }
-

@@ -1,0 +1,28 @@
+/* ── Equipos DVR/NVR (reutiliza los estilos cm-* del gestor de cámaras) ───────────────────────── */
+.nv-root .cm-modal { min-width: 460px; }
+.nv-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 8px; }
+.nv-inline { color: #7d8ea5; font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+.nv-inline input { width: 64px; background: #0f1724; border: 1px solid rgba(255,255,255,0.1); color: #c8d4e3; border-radius: 6px; padding: 5px 6px; }
+.nv-spacer { flex: 1; }
+.nv-lic { color: #8fa3c0; font-size: 12.5px; background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.25); padding: 5px 10px; border-radius: 6px; }
+.nv-scroll { overflow: auto; flex: 1; min-height: 0; }
+.nv-table { width: 100%; border-collapse: collapse; }
+.nv-table th { text-align: left; color: #5a6b82; font-weight: 500; font-size: 12px; padding: 6px 10px; border-bottom: 1px solid rgba(255,255,255,0.08); position: sticky; top: 0; background: #0b1019; }
+.nv-table td { padding: 6px 10px; border-bottom: 1px solid rgba(255,255,255,0.05); vertical-align: middle; }
+.nv-row:hover { background: rgba(255,255,255,0.03); }
+.nv-thumb { width: 96px; height: 54px; object-fit: cover; border-radius: 4px; background: #05080d; display: block; border: 1px solid rgba(255,255,255,0.08); }
+.nv-thumb-empty { display: flex; align-items: center; justify-content: center; color: #3b4a5f; }
+.nv-state { display: inline-block; padding: 2px 9px; border-radius: 10px; font-size: 12px; font-weight: 500; }
+.nv-ok.nv-state { background: rgba(34,197,94,0.15); color: #6ee7a0; }
+.nv-warn.nv-state { background: rgba(245,158,11,0.15); color: #fbbf5a; }
+.nv-err.nv-state { background: rgba(239,68,68,0.15); color: #fca5a5; }
+.nv-muted.nv-state { background: rgba(255,255,255,0.06); color: #7d8ea5; }
+.nv-sub { font-size: 11.5px; color: #7d8ea5; margin-top: 2px; }
+.nv-sub.nv-warn { color: #fbbf5a; }
+.nv-progress { min-height: 4px; }
+.nv-line { font-size: 12.5px; padding: 3px 0; color: #9dafc5; }
+.nv-line.nv-ok { color: #6ee7a0; }
+.nv-line.nv-err { color: #fca5a5; }
+.nv-bar { height: 5px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden; margin: 4px 0 6px; }
+.nv-bar > div { height: 100%; background: #3b82f6; transition: width 0.3s; }
+.nv-chk { width: 16px; height: 16px; }

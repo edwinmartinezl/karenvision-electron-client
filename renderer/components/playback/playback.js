@@ -70,6 +70,8 @@ export class PlaybackModule {
     this._inPoint        = null; // marca "I" — preparación para exportación
     this._outPoint       = null; // marca "O"
     this._loopRange      = null; // { start, end } — bucle activo del rango marcado
+    this._channel        = 1;    // cámara elegida (antes fija en 1)
+    this._camNames       = {};
   }
 
   mount() {
@@ -78,7 +80,8 @@ export class PlaybackModule {
     this._root.innerHTML = `
       <div class="pb-sidebar">
         <div class="pb-sidebar-header">
-          <div class="pb-sidebar-title">Grabaciones — Canal 1</div>
+          <div class="pb-sidebar-title">Grabaciones</div>
+          <label class="pb-cam-wrap">Cámara <select id="pb-cam" class="pb-cam-sel"><option value="1">Cargando…</option></select></label>
           <div class="pb-cal" id="pb-cal"></div>
         </div>
         <div class="pb-day-info" id="pb-day-info">
@@ -86,27 +89,34 @@ export class PlaybackModule {
           <div class="pb-day-stats" id="pb-day-stats"></div>
         </div>
 
-        <!-- Rango In/Out (I / O / Esc) + exportación real a .mp4 -->
-        <div class="pb-export-panel" id="pb-export-panel">
-          <div class="pb-export-title">Rango seleccionado</div>
+        <!-- Guardar un clip: marcar desde/hasta y guardarlo como video -->
+        <div class="pb-export-panel visible" id="pb-export-panel">
+          <div class="pb-export-title">Guardar un clip</div>
+          <div class="pb-export-hint" id="pb-export-hint">Mira la grabación, párate donde quieres que empiece y pulsa «Marcar inicio». Luego busca dónde termina y pulsa «Marcar fin».</div>
+          <div class="pb-mark-btns">
+            <button class="pb-mark-btn" id="pb-mark-in" disabled>⏵ Marcar inicio aquí</button>
+            <button class="pb-mark-btn" id="pb-mark-out" disabled>⏹ Marcar fin aquí</button>
+          </div>
+          <div class="pb-quick" id="pb-quick" hidden>
+            <span class="pb-export-label">O guarda desde el inicio:</span>
+            <button class="pb-quick-btn" data-min="1">1 min</button>
+            <button class="pb-quick-btn" data-min="5">5 min</button>
+            <button class="pb-quick-btn" data-min="15">15 min</button>
+          </div>
           <div class="pb-export-row">
-            <span class="pb-export-label">Entrada</span>
+            <span class="pb-export-label">Desde</span>
             <span class="pb-export-value" id="pb-export-in">—</span>
           </div>
           <div class="pb-export-row">
-            <span class="pb-export-label">Salida</span>
+            <span class="pb-export-label">Hasta</span>
             <span class="pb-export-value" id="pb-export-out">—</span>
           </div>
           <div class="pb-export-duration" id="pb-export-duration">—</div>
           <div class="pb-export-size" id="pb-export-size"></div>
 
           <div class="pb-export-form" id="pb-export-form">
-            <div class="pb-export-title pb-export-title-export">Exportar</div>
-            <div class="pb-export-row">
-              <span class="pb-export-label">Formato</span>
-              <span class="pb-export-value">MP4</span>
-            </div>
-            <button class="pb-export-btn" id="pb-export-btn" disabled>Exportar</button>
+            <button class="pb-export-btn" id="pb-export-btn" disabled>💾 Guardar clip como video</button>
+            <button class="pb-mark-clear" id="pb-mark-clear" hidden>Quitar marcas</button>
           </div>
 
           <div class="pb-export-progress" id="pb-export-progress">
@@ -258,10 +268,33 @@ export class PlaybackModule {
     this._onWindowBlur = () => this._tlBar()?.classList.remove("pb-tl-ctrl-hover");
     window.addEventListener("blur", this._onWindowBlur);
 
-    this._scanMonth(this._calDate);
-    this._renderCalendar();
-    // Abrir hoy por defecto
-    this._selectDay(new Date());
+    this._loadCameras().then(() => {
+      this._scanMonth(this._calDate);
+      this._renderCalendar();
+      // Abrir hoy por defecto
+      this._selectDay(new Date());
+    });
+  }
+
+  // Lista de cámaras por nombre: la persona elige cuál ver, sin números de canal.
+  async _loadCameras() {
+    const sel = this._root?.querySelector("#pb-cam");
+    if (!sel) return;
+    let cams = [];
+    try { const r = await this._api({ method: "GET", path: "/camera/list" }); cams = r?.ok && Array.isArray(r.data) ? r.data : []; } catch (_) {}
+    if (!cams.length) { sel.innerHTML = '<option value="1">Cámara 1</option>'; return; }
+    cams.forEach((c) => { this._camNames[c.channel] = c.name || `Cámara ${c.channel}`; });
+    sel.innerHTML = cams.map((c) => `<option value="${c.channel}">${String(this._camNames[c.channel]).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</option>`).join("");
+    this._channel = Number(cams[0].channel);
+    sel.value = String(this._channel);
+    sel.addEventListener("change", () => {
+      this._channel = Number(sel.value);
+      this._daysWithData = new Set();
+      this._inPoint = null; this._outPoint = null;
+      this._scanMonth(this._calDate);
+      this._renderCalendar();
+      this._selectDay(this._selDate);
+    });
   }
 
   destroy() {
@@ -342,7 +375,7 @@ export class PlaybackModule {
     const to   = new Date(y, m+1, 0, 23, 59, 59).toISOString();
     try {
       const res = await this._api({ method: "POST", path: "/playback/info",
-        body: { channel: 1, from_ts: from, to_ts: to } });
+        body: { channel: this._channel, from_ts: from, to_ts: to } });
       if (!res?.ok) return;
       (res.data?.items || []).filter(i => i.type === "clip").forEach(c => {
         this._daysWithData.add(new Date(c.clip_from).toISOString().slice(0,10));
@@ -375,7 +408,7 @@ export class PlaybackModule {
 
     try {
       const res = await this._api({ method: "POST", path: "/playback/info",
-        body: { channel: 1, from_ts: from, to_ts: to } });
+        body: { channel: this._channel, from_ts: from, to_ts: to } });
       if (!res?.ok) { if (stats) stats.textContent = "Error al cargar"; return; }
 
       this._items = res.data?.items || [];
@@ -545,6 +578,9 @@ export class PlaybackModule {
 
   _setCursor(dayPct) {
     this._lastDayPct = dayPct;
+    const mi = this._$("pb-mark-in"), mo = this._$("pb-mark-out");
+    if (mi) mi.disabled = false;
+    if (mo) mo.disabled = !this._inPoint;
     const { start: vs, end: ve } = this._visWindow();
     const cursor = this._$("pb-cursor");
     if (cursor) {
@@ -568,6 +604,16 @@ export class PlaybackModule {
     if (playStart) playStart.addEventListener("click", () => this._playFromStart());
 
     this._$("pb-export-btn")?.addEventListener("click", () => this._startExport());
+    this._$("pb-mark-in")?.addEventListener("click", () => this._setInPoint());
+    this._$("pb-mark-out")?.addEventListener("click", () => this._setOutPoint());
+    this._$("pb-mark-clear")?.addEventListener("click", () => this._clearInOutPoints());
+    this._root.querySelectorAll(".pb-quick-btn").forEach((b) => b.addEventListener("click", () => {
+      if (!this._inPoint) return;
+      this._outPoint = new Date(this._inPoint.getTime() + Number(b.dataset.min) * 60000);
+      this._loopRange = null;
+      this._renderTimeline();
+      this._updateExportPanel();
+    }));
     this._$("pb-export-cancel-btn")?.addEventListener("click", () => this._cancelExport());
 
     this._$("pb-export-modal-close")?.addEventListener("click", () => this._hideExportModal());
@@ -775,11 +821,18 @@ export class PlaybackModule {
     const panel = this._$("pb-export-panel");
     if (!panel) return;
 
-    if (!this._inPoint && !_activeExportJobId) {
-      panel.classList.remove("visible");
-      return;
-    }
     panel.classList.add("visible");
+    const hasDay = !!this._dayStart;
+    const mi = this._$("pb-mark-in"), mo = this._$("pb-mark-out");
+    if (mi) mi.disabled = !hasDay || this._lastDayPct == null;
+    if (mo) mo.disabled = !this._inPoint || this._lastDayPct == null;
+    const q = this._$("pb-quick"); if (q) q.hidden = !(this._inPoint && !this._outPoint);
+    const clr = this._$("pb-mark-clear"); if (clr) clr.hidden = !this._inPoint;
+    const hint = this._$("pb-export-hint");
+    if (hint) hint.textContent = !this._inPoint
+      ? "Mira la grabación, párate donde quieres que empiece y pulsa «Marcar inicio». Luego busca dónde termina y pulsa «Marcar fin»."
+      : (!this._outPoint ? "Ahora ve hasta donde quieres que termine y pulsa «Marcar fin»."
+                         : "Listo. Revisa el tramo y guárdalo como video.");
 
     const inEl  = this._$("pb-export-in");
     const outEl = this._$("pb-export-out");
@@ -818,7 +871,7 @@ export class PlaybackModule {
 
     const res = await this._api({
       method: "GET", path: "/playback/export/estimate",
-      query: { channel: 1, from_ts: inPoint.toISOString(), to_ts: outPoint.toISOString() },
+      query: { channel: this._channel, from_ts: inPoint.toISOString(), to_ts: outPoint.toISOString() },
     });
 
     // El rango pudo cambiar mientras la request estaba en vuelo.
@@ -835,7 +888,7 @@ export class PlaybackModule {
 
   _defaultExportName() {
     const stamp = (d) => `${d.getFullYear()}${fmt2(d.getMonth()+1)}${fmt2(d.getDate())}-${fmt2(d.getHours())}${fmt2(d.getMinutes())}${fmt2(d.getSeconds())}`;
-    return `canal1_${stamp(this._inPoint)}_a_${stamp(this._outPoint)}.mp4`;
+    return `${(this._camNames[this._channel] || "camara" + this._channel).replace(/[^\w\-]+/g, "_")}_${stamp(this._inPoint)}_a_${stamp(this._outPoint)}.mp4`;
   }
 
   async _startExport() {
@@ -848,7 +901,7 @@ export class PlaybackModule {
       method: "POST",
       path: "/playback/export/start",
       body: {
-        channel: 1,
+        channel: this._channel,
         from_ts: this._inPoint.toISOString(),
         to_ts: this._outPoint.toISOString(),
         output_path: picked.path,
@@ -880,7 +933,7 @@ export class PlaybackModule {
     if (!this._api) return;
     if (_activeExportJobId) { this._trackExportJob(_activeExportJobId); return; }
 
-    const res = await this._api({ method: "GET", path: "/playback/export/list", query: { channel: 1 } });
+    const res = await this._api({ method: "GET", path: "/playback/export/list", query: { channel: this._channel } });
     if (!res?.ok) return;
     const running = (res.data?.jobs || []).find(j => j.status === "running");
     if (running) this._trackExportJob(running.job_id);
@@ -1057,10 +1110,10 @@ export class PlaybackModule {
     const video = this._video();
     if (!video) return;
 
-    // /playback/serve exige Firebase auth y soporta Range requests — el
+    // /playback/serve exige sesión y soporta Range requests — el
     // <video> nativo no puede mandar headers custom, así que apunta a un
-    // proxy local (ver main/playback/playback-proxy.js) que reenvía el
-    // idToken y el header Range. Así el navegador pide por partes en vez de
+    // proxy local (ver main/playback/playback-proxy.js) que reenvía la
+    // sesión y el header Range. Así el navegador pide por partes en vez de
     // bajar el segmento completo (~150MB) antes de poder reproducir, que es
     // lo que hacía que cambiar de hora tardara varios segundos.
     if (!this._proxy) this._proxy = await window.kvClient?.getPlaybackProxyInfo?.();

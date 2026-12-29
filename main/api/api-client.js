@@ -20,9 +20,8 @@ async function apiRequest({ baseUrl, method = "GET", pathName, headers = {}, bod
 
   const requestUrl = buildUrl(baseUrl, pathName, query);
   const controller = new AbortController();
-  // timeoutMs <= 0 desactiva el abort — usado por llamadas que
-  // sabemos largas/bloqueantes del lado del servidor (ffmpeg real en
-  // /semantic/extract, llamada real a Gemini en /semantic/analyze).
+  // timeoutMs <= 0 desactiva el abort — para llamadas que sabemos
+  // largas/bloqueantes del lado del servidor.
   const timeoutId = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
   try {

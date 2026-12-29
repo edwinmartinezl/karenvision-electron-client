@@ -94,3 +94,12 @@ body.window-maximized {
 .control.close { background: #ff3b30; }
 .control.max { background: #34c759; }
 .control.min { background: #ffffff; }
+
+/* P78: barras de desplazamiento con el tema de la interfaz (delgadas y oscuras) en TODA la app.
+   Los contenedores con su propia regla (::-webkit-scrollbar local o scrollbar-width) la conservan. */
+html { color-scheme: dark; }
+*::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.30); background-clip: padding-box; }
+*::-webkit-scrollbar-corner { background: transparent; }

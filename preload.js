@@ -50,17 +50,17 @@ contextBridge.exposeInMainWorld("kvClient", {
   login(payload) {
     return ipcRenderer.invoke("kv:view:login", payload);
   },
-  checkInternet() {
-    return ipcRenderer.invoke("kv:net:check-internet");
+  setupStatus(payload) {
+    return ipcRenderer.invoke("kv:view:setup-status", payload);
   },
-  loginWithGoogle() {
-    return ipcRenderer.invoke("kv:auth:google-login");
+  setup(payload) {
+    return ipcRenderer.invoke("kv:view:setup", payload);
   },
-  getGoogleSession() {
-    return ipcRenderer.invoke("kv:auth:session-info");
+  setupVolumes(payload) {
+    return ipcRenderer.invoke("kv:setup:volumes", payload);
   },
-  tryRestoreSession() {
-    return ipcRenderer.invoke("kv:auth:try-restore-session");
+  setupRun(payload) {
+    return ipcRenderer.invoke("kv:setup:run", payload);
   },
   logout() {
     return ipcRenderer.invoke("kv:view:logout");
@@ -94,6 +94,9 @@ contextBridge.exposeInMainWorld("kvClient", {
   },
   apiRequest(payload) {
     return ipcRenderer.invoke("kv:api:request", payload);
+  },
+  i18nFetch(payload) {
+    return ipcRenderer.invoke("kv:i18n:fetch", payload);
   },
   i18nReadCache(locale) {
     return ipcRenderer.invoke("kv:i18n:read-cache", { locale });

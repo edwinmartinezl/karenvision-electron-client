@@ -8,8 +8,8 @@ default-src 'self';
 script-src 'self';
 style-src 'self';
 img-src 'self' data:;
-connect-src http://127.0.0.1:2030 http://localhost:2030 http://127.0.0.1:2130 http://127.0.0.1:2040 http://127.0.0.1:2050;
-media-src blob: 'self' http://127.0.0.1:2130 http://127.0.0.1:2030 http://127.0.0.1:*;
+connect-src http://127.0.0.1:2030 http://localhost:2030 http://127.0.0.1:2130 http://127.0.0.1:2040 http://127.0.0.1:2050 http://*:2030 http://*:2130;
+media-src blob: 'self' http://127.0.0.1:2130 http://127.0.0.1:2030 http://127.0.0.1:* http://*:2030 http://*:2130;
 font-src 'self';
 object-src 'none';
 base-uri 'self';
@@ -28,11 +28,14 @@ form-action 'self';
 <link rel="stylesheet" href="./components/playback/playback.css">
 <link rel="stylesheet" href="./components/calc/calc.css">
 <link rel="stylesheet" href="./components/record-schedule/record-schedule.css">
-<link rel="stylesheet" href="./components/semantic/semantic.css">
 <link rel="stylesheet" href="./components/session-panel/session-panel.css">
 <link rel="stylesheet" href="./components/commands/commands.css">
-<link rel="stylesheet" href="./components/usage/usage.css">
 <link rel="stylesheet" href="./components/camera-manager/camera-manager.css">
+<link rel="stylesheet" href="./components/nvr/nvr.css">
+<link rel="stylesheet" href="./components/license/license.css">
+<link rel="stylesheet" href="./components/common/kv-ui.css">
+<link rel="stylesheet" href="./components/link/link.css">
+<link rel="stylesheet" href="./components/agentes/agentes.css">
 <link rel="stylesheet" href="./components/alarms/alarms.css">
 <link rel="stylesheet" href="./components/storage/storage.css">
 <link rel="stylesheet" href="./components/dashboard/dashboard.css">
@@ -60,19 +63,19 @@ form-action 'self';
       <section class="screen center-screen active" id="screen-url" data-component="screen-auth-url">
         <div class="card auth-card" data-component="connection-panel">
           <div class="auth-icon" aria-hidden="true"></div>
-          <h2>Conexion</h2>
+          <h2>Conexión con el servidor</h2>
           <div class="row auth-row compact-field">
             <div class="field url-field">
-              <label for="base-url-input">Base URL</label>
+              <label for="base-url-input">IP:puerto del servidor</label>
               <div class="auth-input-wrap">
-                <input id="base-url-input" type="text" placeholder="http://127.0.0.1:2030" autocomplete="off">
+                <input id="base-url-input" type="text" placeholder="192.168.1.50:2030" autocomplete="off">
               </div>
             </div>
           </div>
           <div class="auth-actions">
             <button class="primary" id="btn-url-continue">Continuar</button>
           </div>
-          <p class="auth-help-bottom">Configure la conexion de la app. Solo se guarda la URL base local (ejemplo: puerto 2030).</p>
+          <p class="auth-help-bottom">Escribe la IP del equipo donde está instalado KarenVision y su puerto (2030). Ejemplo: 192.168.1.50:2030. Se guarda en este equipo.</p>
         </div>
       </section>
 

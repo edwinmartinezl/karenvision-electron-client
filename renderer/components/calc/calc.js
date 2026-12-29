@@ -55,7 +55,7 @@ export class CalcPanel {
           <span class="calc-header-icon">🧮</span>
           <div>
             <div class="calc-title">Calculadora de disco</div>
-            <div class="calc-badge" id="calc-badge">CALC.TIME.SIZE</div>
+            <div class="calc-badge" id="calc-badge">GB necesarios para grabar</div>
           </div>
         </div>
         <div class="calc-breadcrumb">Comandos / Calculadora</div>
@@ -76,7 +76,7 @@ export class CalcPanel {
 
         <div class="calc-panel">
           <div class="calc-field">
-            <label class="calc-label" for="calc-channel">Canal</label>
+            <label class="calc-label" for="calc-channel">Cámara</label>
             <p class="calc-help">Cámara sobre la que se calcula el consumo real de bitrate.</p>
             <select class="calc-select" id="calc-channel">
               <option value="">Cargando cámaras…</option>
@@ -149,7 +149,7 @@ export class CalcPanel {
     this._root.querySelectorAll(".calc-op-btn").forEach(b =>
       b.classList.toggle("active", b.dataset.op === opKey)
     );
-    this._root.querySelector("#calc-badge").textContent = op.id.toUpperCase();
+    this._root.querySelector("#calc-badge").textContent = op.sub;
     this._root.querySelector("#calc-field-label").textContent = op.fieldLabel;
     this._root.querySelector("#calc-field-help").textContent = op.fieldHelp;
     this._root.querySelector("#calc-qty").value = op.defaultQty;
@@ -191,7 +191,7 @@ export class CalcPanel {
     if (!sel) return; // el panel se destruyó mientras cargaba
     sel.innerHTML = channels.length
       ? channels.map(ch =>
-          `<option value="${esc(String(ch.channel))}">Canal ${esc(String(ch.channel))} — ${esc(ch.name || "Sin nombre")} (${esc(ch.brand || "—")})</option>`
+          `<option value="${esc(String(ch.channel))}"><span data-no-i18n>${esc(ch.name || ("Cámara " + ch.channel))}</span></option>`
         ).join("")
       : `<option value="">Sin cámaras registradas</option>`;
   }

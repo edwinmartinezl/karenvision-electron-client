@@ -1,3 +1,5 @@
+import { labelOf, fmtScalar, renderAny, renderObject, u } from "./result-viewer.js";
+
 // Result renderers for each command.
 // Each renderer receives the API response data and returns a DOM element.
 
@@ -47,27 +49,14 @@ function makeStack(initial) {
 
 // ─── Shared building blocks ───────────────────────────────────────
 
-function kvTable(obj, opts = {}) {
-  const el = document.createElement("div");
-  el.className = "cmd-kv-table";
-  const entries = Object.entries(obj);
-  if (!entries.length) {
-    el.innerHTML = `<div class="cmd-result-empty">Sin datos</div>`;
-    return el;
-  }
-  el.innerHTML = entries.map(([k, v]) => {
-    let display;
-    if (v === null || v === undefined) {
-      display = `<span class="cmd-kv-null">null</span>`;
-    } else if (typeof v === "boolean") {
-      display = badge(v ? "true" : "false", v ? "ok" : "muted");
-    } else if (typeof v === "object") {
-      display = `<code class="cmd-kv-code">${esc(JSON.stringify(v))}</code>`;
-    } else {
-      display = `<span class="cmd-kv-val">${esc(v)}</span>`;
-    }
-    return `<div class="cmd-kv-row"><span class="cmd-kv-key">${esc(k)}</span>${display}</div>`;
-  }).join("");
+// Ayudantes compartidos: todo pasa por el visor legible (result-viewer.js).
+function claveHumana(k) { return labelOf(k); }
+function valorHumano(v) {
+  if (v !== null && typeof v === "object") return renderAny(v).outerHTML;
+  return fmtScalar("", v).html;
+}
+function kvTable(obj) {
+  const el = renderAny(obj, { keepMessages: true });
   return el;
 }
 
@@ -85,67 +74,35 @@ function emptyResult(text = "Sin resultados") {
   return el;
 }
 
-function okBanner(data) {
-  const el = document.createElement("div");
-  el.className = "cmd-result-ok";
-  const msg = data?.message || data?.detail || (data?.ok === true ? "Operación completada" : null);
-  el.innerHTML = `<span class="cmd-ok-icon">✓</span><span>${esc(msg || "ok")}</span>`;
-  if (data && typeof data === "object") {
-    el.appendChild(kvTable(data));
-  }
-  return el;
-}
+function okBanner(data) { return renderBody("", data, true); }
 
 // ─── Registry ────────────────────────────────────────────────────
 
 const RENDERERS = {};
 
+// Estos conservan su pantalla propia porque tienen botones o controles; el resto usa el visor genérico.
+const KEEP_CUSTOM = new Set(["service.status", "quota.status", "calc.size.time", "calc.time.size", "play.live.ui"]);
+
+// Cuerpo del resultado (sin la tarjeta de resumen). Devuelve null si no hay nada más que mostrar tras una acción.
+function renderBody(cmdId, data, isWrite) {
+  const d = data;
+  if (d === null || d === undefined || d === "") return null;
+  if (typeof d === "object" && !Array.isArray(d)) {
+    const node = renderObject(d, { quiet: true });
+    return node.children.length ? node : null;
+  }
+  if (Array.isArray(d) && !d.length) return null;
+  return renderAny(d);
+}
+
 export function renderResult(cmdId, data, ok, ctx = {}) {
-  if (!ok) return renderError(data);
-  const fn = RENDERERS[cmdId];
+  if (!ok) return null;
+  const fn = KEEP_CUSTOM.has(cmdId) && RENDERERS[cmdId];
   if (fn) return fn(data, ctx);
-  return renderGeneric(data);
+  return renderBody(cmdId, data, (ctx.method || "GET") !== "GET");
 }
 
-function renderError(data) {
-  const el = document.createElement("div");
-  el.className = "cmd-result-error";
-  const msg = data?.detail || data?.error || data?.message || "Error desconocido";
-  el.innerHTML = `<span class="cmd-err-icon">✗</span><span>${esc(msg)}</span>`;
-  if (data && typeof data === "object") {
-    const kv = kvTable(data);
-    kv.style.marginTop = "8px";
-    el.appendChild(kv);
-  }
-  return el;
-}
-
-function renderGeneric(data) {
-  if (data === null || data === undefined) return emptyResult();
-  if (Array.isArray(data)) {
-    const wrap = document.createElement("div");
-    wrap.appendChild(resultHeader(`${data.length} elemento${data.length !== 1 ? "s" : ""}`));
-    data.forEach((item, i) => {
-      wrap.appendChild(typeof item === "object" ? kvTable(item) : (() => {
-        const d = document.createElement("div");
-        d.className = "cmd-result-scalar";
-        d.textContent = String(item);
-        return d;
-      })());
-      if (i < data.length - 1) {
-        const sep = document.createElement("div");
-        sep.className = "cmd-result-sep";
-        wrap.appendChild(sep);
-      }
-    });
-    return wrap;
-  }
-  if (typeof data === "object") return kvTable(data);
-  const el = document.createElement("div");
-  el.className = "cmd-result-scalar";
-  el.textContent = String(data);
-  return el;
-}
+function renderGeneric(data) { return renderBody("", data, false); }
 
 // ─── camera ──────────────────────────────────────────────────────
 
@@ -960,8 +917,6 @@ RENDERERS["export.txt"] = okBanner;
 
 RENDERERS["system.health"]        = (d) => { const s = makeStack(kvTable(d)); return s.root; };
 RENDERERS["system.version"]       = (d) => { const s = makeStack(kvTable(d)); return s.root; };
-RENDERERS["system.mode.status"]   = (d) => { const s = makeStack(kvTable(d)); return s.root; };
-RENDERERS["system.mode.set"]      = okBanner;
 RENDERERS["system.locale.status"] = (d) => { const s = makeStack(kvTable(d)); return s.root; };
 RENDERERS["system.locale.set"]    = okBanner;
 RENDERERS["system.streams.status"]= (d) => { const s = makeStack(kvTable(d)); return s.root; };
@@ -1002,3 +957,59 @@ RENDERERS["api.logs"] = (d) => {
 };
 
 RENDERERS["api.restart"] = okBanner;
+
+// ─── deteccion: objetivos como tarjetas con iconos ───────────────
+
+const CLASES_ICONO = {
+  person: ["🧍", "Persona"], car: ["🚗", "Auto"], motorcycle: ["🏍️", "Moto"],
+  truck: ["🚚", "Camión"], bus: ["🚌", "Bus"], bicycle: ["🚲", "Bicicleta"],
+  dog: ["🐕", "Perro"], cat: ["🐈", "Gato"], backpack: ["🎒", "Mochila"],
+  handbag: ["👜", "Bolso"], suitcase: ["🧳", "Maleta"], bird: ["🐦", "Ave"],
+  horse: ["🐎", "Caballo"], knife: ["🔪", "Cuchillo"], cell_phone: ["📱", "Celular"],
+};
+const OBJETIVO_ICONO = { persona: "🧍", vehiculo: "🚗", animal: "🐾", paquete: "📦" };
+
+function _norm(s) {
+  return String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+function _listaObjetivos(data) {
+  let o = data?.objetivos ?? data;
+  if (typeof o === "string") { try { o = JSON.parse(o); } catch { o = []; } }
+  return Array.isArray(o) ? o : [];
+}
+
+RENDERERS["deteccion.objetivos"] = (data) => {
+  const lista = _listaObjetivos(data);
+  const wrap = document.createElement("div");
+  wrap.appendChild(resultHeader(`${lista.length} objetivo${lista.length !== 1 ? "s" : ""}`));
+  if (!lista.length) { wrap.appendChild(emptyResult("Sin objetivos configurados")); return wrap; }
+
+  const grid = document.createElement("div");
+  grid.className = "cmd-obj-grid";
+  lista.sort((a, b) => (b.prioridad ?? 0) - (a.prioridad ?? 0)).forEach((ob) => {
+    const clases = Array.isArray(ob.clases) ? ob.clases : [];
+    const icono = OBJETIVO_ICONO[_norm(ob.nombre)] || (CLASES_ICONO[clases[0]] || ["🎯"])[0];
+    const chips = clases.map((c) => {
+      const [ic, nom] = CLASES_ICONO[c] || ["▫️", c];
+      return `<span class="cmd-obj-chip" title="${esc(c)}"><span class="cmd-obj-chip-ic">${ic}</span>${esc(nom)}</span>`;
+    }).join("");
+    const card = document.createElement("div");
+    card.className = "cmd-obj-card";
+    card.innerHTML = `
+      <div class="cmd-obj-head">
+        <span class="cmd-obj-icon">${icono}</span>
+        <div class="cmd-obj-name">${esc(ob.nombre)}</div>
+        <span class="cmd-obj-prio" title="Prioridad">P${esc(ob.prioridad ?? 0)}</span>
+      </div>
+      <div class="cmd-obj-chips">${chips || "<span class='cmd-obj-none'>—</span>"}</div>
+      <div class="cmd-obj-meta">
+        <span title="Umbral de confianza">Umbral <b>${esc(ob.umbral)}</b></span>
+        <span title="Tamaño mínimo/máximo de la caja">Caja <b>${esc(ob.caja_min)}–${esc(ob.caja_max)}</b></span>
+        <span title="Confirmación">Confirmar <b>${esc(ob.confirmar)}</b></span>
+      </div>`;
+    grid.appendChild(card);
+  });
+  wrap.appendChild(grid);
+  return wrap;
+};

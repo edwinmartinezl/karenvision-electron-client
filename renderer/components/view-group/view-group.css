@@ -400,3 +400,15 @@
     grid-template-rows: auto;
   }
 }
+
+/* Pantallas de módulo: si el contenido es más alto que la ventana, se desplaza. */
+.view-root.viewer-pane.active:not([data-module-id="view"]) {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.view-root.viewer-pane.active:not([data-module-id="view"]) > * {
+  flex: 0 0 auto;
+  min-height: min-content;
+  max-height: none;
+}

@@ -437,3 +437,24 @@
   margin-bottom: 8px;
   line-height: 1.5;
 }
+
+/* ── Mis cámaras (pantalla por tareas) ── */
+.cm2-root { padding: 18px 22px; color: #f2f2f7; max-width: 980px; }
+.cm2-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.cm2-card { margin: 0; } .cm2-tec { margin-top: 8px; font-size: 12px; color: #aeb0c0; } .cm2-tec summary { cursor: pointer; } .cm2-tec .lk-grid { margin-top: 8px; }
+.kvu-cam.off { opacity: .5; cursor: not-allowed; } .kvu-cam small { color: #aeb0c0; font-size: 11px; }
+
+/* ── Piel común (misma que Telegram): fondo claro-oscuro, letra legible, botones morados ── */
+.cm-root { background: transparent; color: #f2f2f7; }
+.cm-topbar { border-bottom: 1px solid rgba(255,255,255,.14); padding-top: 14px; }
+.cm-tab { color: #c9cbe0; font-size: 14px; border-radius: 999px; border: 2px solid transparent; padding: 8px 18px; }
+.cm-tab:hover { color: #fff; }
+.cm-tab.active { color: #fff; background: rgba(156,39,232,.28); border: 2px solid #c678f0; }
+.cm-btn-primary { background: #8e24d6; border: 1px solid #b04ae8; font-size: 14px; font-weight: 700; padding: 9px 18px; border-radius: 10px; }
+.cm-btn-primary:hover { background: #a233ee; } .cm-btn-primary:disabled { background: #4b2a68; }
+.cm-btn-secondary, .cm-btn-ghost { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.25); color: #f2f2f7; font-size: 14px; padding: 9px 16px; border-radius: 10px; }
+.cm-btn-secondary:hover, .cm-btn-ghost:hover { background: rgba(255,255,255,.14); color: #fff; }
+.cm-empty { color: #d4d6e6; font-size: 14.5px; }
+.cm-empty-state, .cm-empty-msg { color: #e6e6ee; }
+.nv-table, .cm-table { color: #f2f2f7; } .nv-table th, .cm-table th { color: #c9cbe0; }
+.lc-label, .lc-section, .lc-sub { color: #d4d6e6; }

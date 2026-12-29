@@ -239,3 +239,9 @@
   font-family: "SF Mono","Fira Code","Courier New",monospace;
   margin-top: 2px;
 }
+.stor-ch-act { margin-top: 10px; }
+/* Mejor contraste para lectura */
+.stor-section-title { color: #c9cbe0 !important; font-size: 13px !important; }
+.stor-ch-free, .stor-nvr-free, .stor-ch-sep, .stor-total, .stor-sep, .stor-ch-total { color: #c9cbe0 !important; }
+.stor-no-quota { color: #d4d6e6 !important; font-size: 12px !important; }
+.stor-ch-num { font-size: 15px !important; }

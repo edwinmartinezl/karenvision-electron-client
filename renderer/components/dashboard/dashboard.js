@@ -1,3 +1,7 @@
+import { avisoLicencia } from "../license/license.js";
+import { claveDeModulo, estaApagado, MODULOS } from "../common/module-gate.js";
+import { getLocale } from "../../core/i18n.js";
+
 export class Dashboard {
   constructor(rootEl, deps = {}) {
     this.rootEl = rootEl || null;
@@ -18,55 +22,79 @@ export class Dashboard {
         id: "playback",
         title: "Reproducción",
         icon: "⏪",
-        description: "Revisión de sesiones de video grabadas."
+        description: "Revisa lo grabado y guarda un clip como video."
       },
       {
         id: "camera",
         title: "Cámaras",
         icon: "📷",
-        description: "Configuración y gestión de canales de cámara."
+        description: "Agrega, nombra y quita tus cámaras."
       },
       {
         id: "storage",
         title: "Almacenamiento",
         icon: "💾",
-        description: "Uso de disco y cuota por canal."
+        description: "Cuánto espacio usa cada cámara y cuánto queda."
       },
       {
         id: "record-schedule",
-        title: "Calendario de Grabaciones",
+        title: "Programar grabación",
         icon: "🗓",
-        description: "Programa cuándo debe grabar cada canal."
-      },
-      {
-        id: "semantic",
-        title: "Búsqueda Semántica",
-        icon: "🔍",
-        description: "Extrae frames de un rango grabado para análisis posterior."
+        description: "Elige a qué horas graba cada cámara."
       },
       {
         id: "audit",
         title: "Auditoría",
         icon: "📋",
-        description: "Registros de actividad y trazabilidad de eventos."
+        description: "Historial de quién hizo qué y cuándo."
       },
       {
-        id: "export",
-        title: "Exportación",
-        icon: "📤",
-        description: "Extracción de video y datos del sistema."
+        id: "link",
+        title: "Compartir clips",
+        icon: "🔗",
+        description: "Crea un enlace para que otra persona vea un momento de una cámara."
+      },
+      {
+        id: "telegram",
+        title: "Telegram",
+        icon: "✈️",
+        description: "Recibe avisos y consulta tus cámaras desde el celular."
+      },
+      {
+        id: "ajustes",
+        title: "Ajustes del sistema",
+        icon: "🛠️",
+        description: "Estado del equipo, avisos, actualizaciones y zona horaria."
       },
       {
         id: "commands",
         title: "Comandos",
         icon: "⚙",
-        description: "Operaciones y herramientas de control del sistema."
+        description: "Todas las acciones del sistema, una por una."
+      },
+      {
+        id: "nvr",
+        title: "Grabadores de otras marcas",
+        icon: "📼",
+        description: "Conecta un grabador que ya tengas y usa sus cámaras aquí."
+      },
+      {
+        id: "license",
+        title: "Licencia",
+        icon: "🔑",
+        description: "Canales de tu licencia y período de gracia."
+      },
+      {
+        id: "agentes",
+        title: "Agentes",
+        icon: "🤖",
+        description: "Da acceso temporal a asistentes de inteligencia artificial."
       },
       {
         id: "locale",
         title: "Idioma",
         icon: "🌐",
-        description: "Idioma activo del sistema NVR (es / en)."
+        description: "Elige si el sistema se muestra en español o en inglés."
       },
     ];
   }
@@ -121,9 +149,15 @@ export class Dashboard {
       return;
     }
     this.mount();
+    const lb = this.licenseBanner;
+    const lbHtml = lb && lb.aviso && lb.modo !== "licenciado"
+      ? `<div class="kv-license-banner ${lb.modo === "gracia" ? "lc-warn" : "lc-err"}" id="kv-license-banner">${String(avisoLicencia(lb)).replace(/</g, "&lt;")}</div>`
+      : "";
     host.innerHTML = `
+      ${lbHtml}
       <div class="dashboard-grid"></div>
     `;
+    host.querySelector("#kv-license-banner")?.addEventListener("click", () => this.deps.onOpenModule?.({ id: "license", title: "Licencia" }));
 
     const gridEl = host.querySelector(".dashboard-grid");
     if (!gridEl) {
@@ -132,9 +166,13 @@ export class Dashboard {
 
     this._gridEl = gridEl;
 
-    this.getModuleCards().forEach((moduleCard) => {
+    // «Grabadores de otras marcas» se muestra si el módulo está instalado (encendido o apagado: apagado se ve como tal);
+    // solo se oculta si el equipo no lo tiene o no se pudo consultar y tampoco está encendido.
+    const nvrPresente = this.nvrEnabled === true || Boolean(this.moduleStates && this.moduleStates.has(MODULOS.nvr.server));
+    this.getModuleCards().filter((c) => (c.id !== "nvr" || nvrPresente)).forEach((moduleCard) => {
       const cardEl = document.createElement("div");
-      cardEl.className = `module-card module-card-${String(moduleCard.id || "").trim().toLowerCase()}`;
+      const apagado = estaApagado(moduleCard.id, this.moduleStates) === true;
+      cardEl.className = `module-card module-card-${String(moduleCard.id || "").trim().toLowerCase()}${apagado ? " is-off" : ""}`;
       cardEl.setAttribute("role", "button");
       cardEl.setAttribute("tabindex", "0");
       cardEl.setAttribute("aria-label", `Abrir modulo ${moduleCard.title}`);
@@ -142,6 +180,7 @@ export class Dashboard {
       cardEl.innerHTML = `
         <div class="module-card-toprow">
           <div class="module-icon">${moduleCard.icon}</div>
+          ${apagado ? `<span class="module-off-badge">${getLocale() === "en" ? "Off" : "Apagado"}</span>` : ""}
           <span class="module-alert-badge hidden"></span>
         </div>
         <div class="module-content">
@@ -175,6 +214,26 @@ export class Dashboard {
 
       gridEl.appendChild(cardEl);
     });
+  }
+
+  // El módulo nvr_conector es flexible: si está apagado o ausente, la tarjeta no aparece y todo lo demás sigue igual.
+  setNvrEnabled(flag) {
+    const next = flag === true;
+    if (next === this.nvrEnabled) return;
+    this.nvrEnabled = next;
+    if (this.isMounted && this._gridEl) this.render();
+  }
+
+  // Estado real de los módulos del equipo (mapa de «/skill/modules»): los apagados llevan el distintivo «Apagado».
+  setModuleStates(mapa) {
+    this.moduleStates = mapa instanceof Map ? mapa : null;
+    if (this.isMounted && this._gridEl) this.render();
+  }
+
+  // Aviso de licencia en la pantalla principal (período de gracia, gracia vencida, sin licencia).
+  setLicenseBanner(status) {
+    this.licenseBanner = status || null;
+    if (this.isMounted && this._gridEl) this.render();
   }
 
   setModuleBadge(moduleId, count) {

@@ -2,6 +2,7 @@ const { BrowserWindow } = require("electron");
 const path = require("path");
 
 const { applyRoundedWindowShape } = require("./window-shape");
+const { fitWindowOptions, showAndRaise } = require("./window-fit");
 const {
   windowLifecycleState,
   clearStartupTransitionTimer,
@@ -21,7 +22,7 @@ function tryShowMainWindow() {
   }
 
   if (!windowLifecycleState.splashWindow || windowLifecycleState.splashWindow.isDestroyed()) {
-    windowLifecycleState.mainWindow.show();
+    showAndRaise(windowLifecycleState.mainWindow);
     return;
   }
 
@@ -42,7 +43,7 @@ function tryShowMainWindow() {
     if (!windowLifecycleState.mainWindow || windowLifecycleState.mainWindow.isDestroyed()) {
       return;
     }
-    windowLifecycleState.mainWindow.show();
+    showAndRaise(windowLifecycleState.mainWindow);
     if (windowLifecycleState.splashWindow && !windowLifecycleState.splashWindow.isDestroyed()) {
       windowLifecycleState.splashWindow.close();
     }
@@ -54,8 +55,7 @@ function createSplashWindow() {
   windowLifecycleState.splashIntroComplete = false;
   windowLifecycleState.splashIntroCompleteAt = 0;
   windowLifecycleState.splashWindow = new BrowserWindow({
-    width: 900,
-    height: 620,
+    ...fitWindowOptions(900, 620, 0, 0),
     frame: false,
     resizable: false,
     minimizable: false,

@@ -9,6 +9,7 @@ import { ConnectionPanel } from "../components/connection-panel/connection-panel
 import { LoginPanel } from "../components/login-panel/login-panel.js";
 import { ToastStack } from "../components/toast-stack/toast-stack.js";
 import { ModulesNavbar } from "../components/modules-navbar/modules-navbar.js";
+import { claveDeModulo, protegerModulo, cargarEstados, invalidarEstados } from "../components/common/module-gate.js";
 
 export function initApp() {
   const IS_FRONTEND_ONLY_NAV = false;
@@ -240,7 +241,8 @@ export function initApp() {
   }
 
   function syncModulesNavbar(modules = state.modules) {
-    modulesNavbar.update(Array.isArray(modules) ? modules : []);
+    const lista = Array.isArray(modules) ? modules : [];
+    modulesNavbar.update(lista);
     modulesNavbar.setActive(state.activeModuleId);
   }
 
@@ -274,7 +276,7 @@ export function initApp() {
 
   function applyUiOnlyLocalState() {
     if (!state.baseUrl) {
-      state.baseUrl = "http://127.0.0.1:2030";
+      state.baseUrl = "http://ui-only.invalid";
     }
     state.client = {
       ...(state.client || {}),
@@ -295,19 +297,35 @@ export function initApp() {
   const connectionPanel = new ConnectionPanel(uiComponents.connectionPanel, {
     setMessage, setGlobalStatus,
     onConnect: async (baseUrlRaw) => {
-      const url = String(baseUrlRaw || "").replace(/\/+$/, "");
+      // IP o IP:puerto escritos a mano (reporte 101): sin http:// se agrega, sin puerto se usa 2030.
+      let url = String(baseUrlRaw || "").trim().replace(/\/+$/, "");
+      if (!url) {
+        setMessage(null, "Escribe la IP del servidor (ejemplo: 192.168.1.50:2030).", "error");
+        return { ok: false };
+      }
+      if (!/^https?:\/\//i.test(url)) url = `http://${url}`;
+      try {
+        const u = new URL(url);
+        if (!u.port) u.port = "2030";
+        url = u.origin;
+      } catch (_e) {
+        setMessage(null, "La dirección no es válida (ejemplo: 192.168.1.50:2030).", "error");
+        return { ok: false };
+      }
       state.baseUrl = url;
       connectionPanel.setValue(state.baseUrl);
       try {
         const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(8000) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
       } catch (err) {
-        setMessage(null, `No se puede conectar con el SDK: ${err.message || err}`, "error");
+        setMessage(null, `No se puede conectar con el servidor ${url}: ${err.message || err}`, "error");
         return { ok: false };
       }
-      // Provision the electron key if not yet stored
+      // Provision the electron key if not yet stored. Un servidor sin primera configuración responde 428 a todo menos
+      // /setup: se pasa directo al asistente (login-panel modo «server») y la llave se pide al terminar (reporte 101).
+      const st = await window.kvClient?.setupStatus?.({ base_url: url }).catch(() => null);
       const cfg = await window.kvClient?.getConfig?.() || {};
-      if (!cfg.api_key) {
+      if (!cfg.api_key && !st?.setup_required) {
         const provResult = await window.kvClient?.provision?.({ base_url: url });
         if (!provResult?.ok) {
           setMessage(null, "No se pudo obtener la clave de acceso del SDK.", "error");
@@ -324,6 +342,8 @@ export function initApp() {
   const loginPanel = new LoginPanel(uiComponents.loginPanel, {
     getBaseUrl: () => state.baseUrl,
     onLoginSuccess: async () => {
+      // Con sesión ya se puede preguntar el idioma activo del NVR.
+      await bootstrapTranslations().catch(() => {});
       await enterDashboard("Conectado");
     }
   });
@@ -486,6 +506,9 @@ export function initApp() {
     transitionViewerPane("dashboard");
     viewModule?.startPolling?.();
     _startAlarmBadgePoller();
+    refreshNvrAvailability();
+    refreshModuleStates();
+    refreshLicenseBanner();
     return result;
   }
 
@@ -512,6 +535,19 @@ export function initApp() {
     viewHost.innerHTML = "";
     transitionViewerPane("view");
 
+    // Módulo que el equipo tiene apagado: se muestra por sí mismo y se enciende desde aquí con la clave del equipo.
+    if (claveDeModulo(moduleId)) {
+      protegerModulo({
+        id: moduleId, api: window.kvClient?.apiRequest?.bind(window.kvClient), host: viewHost,
+        vigente: () => viewHost.isConnected && viewHost.dataset.moduleId === moduleId,
+        abrir: () => { refreshModuleStates(); _abrirModulo(moduleId, viewHost); },
+      }).then((abre) => { if (abre && viewHost.isConnected && viewHost.dataset.moduleId === moduleId) _abrirModulo(moduleId, viewHost); });
+      return;
+    }
+    _abrirModulo(moduleId, viewHost);
+  }
+
+  function _abrirModulo(moduleId, viewHost) {
     if (moduleId === "view") {
       _mountViewGroup(viewHost);
     } else if (moduleId === "commands") {
@@ -520,15 +556,25 @@ export function initApp() {
       _mountAudit(viewHost);
     } else if (moduleId === "camera") {
       _mountCameraManager(viewHost);
+    } else if (moduleId === "nvr") {
+      _mountNvr(viewHost);
+    } else if (moduleId === "license" || moduleId === "licencia") {
+      _mountLicense(viewHost);
+    } else if (moduleId === "ajustes") {
+      _mountAjustes(viewHost);
+    } else if (moduleId === "telegram") {
+      _mountTelegram(viewHost);
+    } else if (moduleId === "link" || moduleId === "enlaces") {
+      _mountLink(viewHost);
     } else if (moduleId === "storage" || moduleId === "almacenamiento") {
       _mountStorage(viewHost);
     } else if (moduleId === "record-schedule") {
       _mountRecordSchedule(viewHost);
-    } else if (moduleId === "semantic") {
-      _mountSemantic(viewHost);
+    } else if (moduleId === "agentes" || moduleId === "agents") {
+      _mountAgentes(viewHost);
     } else if (moduleId === "locale" || moduleId === "idioma") {
       _mountLocale(viewHost);
-    } else if (moduleId === "playback" || moduleId === "reproducción") {
+    } else if (moduleId === "playback" || moduleId === "reproducción" || moduleId === "export") {
       _mountPlayback(viewHost);
     }
   }
@@ -575,8 +621,8 @@ export function initApp() {
     enterConnection();
   }
 
-  // Se dispara cuando se confirma que la sesion de Google (idToken +
-  // refreshToken) ya no es valida — ver deps.onAuthExpired en ViewGroup
+  // Se dispara cuando se confirma que la sesion por clave (PIN) ya no es
+  // valida — ver deps.onAuthExpired en ViewGroup
   // (renderer/components/view-group/view-group.js) y _updateAlarmBadge mas
   // abajo. Antes esto no se detectaba nunca en caliente: el grid de camaras
   // quedaba reintentando "Reconectando" para siempre, sin aviso, y sin
@@ -601,12 +647,22 @@ export function initApp() {
     _activeAudit = null;
     _activeCameraManager?.destroy?.();
     _activeCameraManager = null;
+    _activeNvr?.destroy?.();
+    _activeNvr = null;
+    _activeLicense?.destroy?.();
+    _activeLicense = null;
+    _activeLink?.destroy?.();
+    _activeLink = null;
+    _activeTelegram?.destroy?.();
+    _activeTelegram = null;
+    _activeAjustes?.destroy?.();
+    _activeAjustes = null;
+    _activeAgentes?.destroy?.();
+    _activeAgentes = null;
     _activeStorage?.destroy?.();
     _activeStorage = null;
     _activeRecordSchedule?.destroy?.();
     _activeRecordSchedule = null;
-    _activeSemantic?.destroy?.();
-    _activeSemantic = null;
     _activePlayback?.destroy?.();
     _activePlayback = null;
     _activeLocale?.destroy?.();
@@ -629,7 +685,7 @@ export function initApp() {
     clearNavigationRoots();
     loginPanel.refreshMode();
     setScreen("login");
-    setMessage(null, "Tu sesion de Google expiro por inactividad. Inicia sesion nuevamente para continuar.", "error");
+    setMessage(null, "Tu sesion expiro. Ingresa la clave del NVR para continuar.", "error");
     _authExpiredHandled = false;
   }
 
@@ -672,9 +728,14 @@ export function initApp() {
   let _activeCommands    = null;
   let _activeAudit       = null;
   let _activeCameraManager = null;
+  let _activeNvr = null;
+  let _activeLicense = null;
+  let _activeLink = null;
+  let _activeTelegram = null;
+  let _activeAjustes = null;
+  let _activeAgentes = null;
   let _activeStorage     = null;
   let _activeRecordSchedule = null;
-  let _activeSemantic     = null;
 
   async function _mountViewGroup(hostEl) {
     const { ViewGroup } = await import("../components/view-group/view-group.js");
@@ -703,11 +764,8 @@ export function initApp() {
     }
 
     // Always fetch a fresh contract so camera names and tokens are current.
-    // Primero intenta con la sesion por codigo (x-view-session, ver
-    // kv:view:state) — funciona offline y es la unica via disponible para un
-    // login manual sin Firebase (ver colaboracion/055). Si no hay sesion por
-    // codigo o el grupo no esta asignado a ese cliente, cae al Firebase
-    // Bearer de siempre.
+    // Primero intenta con /view/state (kv:view:state); si el grupo no esta
+    // asignado a ese cliente, cae a /play/live/ui con la misma sesion.
     const _refreshGroup = state.selectedGroup || "principal";
     try {
       const viewStateResp = await window.kvClient?.getState?.({ group: _refreshGroup });
@@ -726,21 +784,29 @@ export function initApp() {
     const streams       = Array.isArray(lastContract?.streams)  ? lastContract.streams  : [];
     const streamsByChannel = new Map(streams.map((s) => [Number(s.channel), s]));
 
-    let cameras;
-    if (channels.length > 0) {
-      cameras = channels.map((ch) => ({
-        id:     Number(ch.channel),
-        name:   ch.name || `CH ${ch.channel}`,
-        status: streamsByChannel.has(Number(ch.channel)) ? "online" : "offline"
-      }));
-    } else {
-      // Demo mode: cámara en canal 1
-      cameras = [{ id: 1, name: "Cámara Demo (Canal 1)", status: "online" }];
+    // Modo NVR: sin cámaras en el grupo no se inventa ninguna (antes había
+    // un "demo" con una Dahua falsa en el canal 1, cuyo stream fallaba y
+    // terminaba sacando al usuario al login).
+    if (channels.length === 0) {
+      hostEl.innerHTML = `
+        <div class="detach-placeholder">
+          <div class="detach-placeholder-icon">⊞</div>
+          <p>No hay cámaras en este grupo</p>
+          <small>Agrega cámaras desde el módulo <strong>Cámaras</strong>.</small>
+        </div>
+      `;
+      return;
     }
+
+    const cameras = channels.map((ch) => ({
+      id:     Number(ch.channel),
+      name:   ch.name || `CH ${ch.channel}`,
+      status: streamsByChannel.has(Number(ch.channel)) ? "online" : "offline"
+    }));
 
     const layout  = lastContract?.layout?.value || "1x1";
     const group   = state.selectedGroup || "principal";
-    const baseUrl = state.baseUrl || "http://127.0.0.1:2030";
+    const baseUrl = state.baseUrl || "";
 
     // Build a local token index from the contract so the ViewGroup can start
     // streams without a second IPC round-trip.  Falls back to kv:stream:token
@@ -806,6 +872,90 @@ export function initApp() {
     _activeCameraManager = mgr;
   }
 
+  async function _mountNvr(hostEl) {
+    const { NvrPanel } = await import("../components/nvr/nvr.js");
+    _activeNvr?.destroy?.();
+    _activeNvr = null;
+
+    const panel = new NvrPanel(hostEl, window.kvClient?.apiRequest?.bind(window.kvClient));
+    panel.mount();
+    _activeNvr = panel;
+  }
+
+  async function _mountLicense(hostEl) {
+    const { LicensePanel } = await import("../components/license/license.js");
+    _activeLicense?.destroy?.();
+    _activeLicense = null;
+    const panel = new LicensePanel(hostEl, window.kvClient?.apiRequest?.bind(window.kvClient), { onChanged: refreshLicenseBanner });
+    panel.mount();
+    _activeLicense = panel;
+  }
+
+  async function _mountAjustes(hostEl) {
+    const { AjustesPanel } = await import("../components/ajustes/ajustes.js");
+    _activeAjustes?.destroy?.();
+    _activeAjustes = null;
+    const panel = new AjustesPanel(hostEl, window.kvClient?.apiRequest?.bind(window.kvClient));
+    panel.mount();
+    _activeAjustes = panel;
+  }
+
+  async function _mountTelegram(hostEl) {
+    const { TelegramPanel } = await import("../components/telegram/telegram.js");
+    _activeTelegram?.destroy?.();
+    _activeTelegram = null;
+    const panel = new TelegramPanel(hostEl, window.kvClient?.apiRequest?.bind(window.kvClient));
+    panel.mount();
+    _activeTelegram = panel;
+  }
+
+  async function _mountLink(hostEl) {
+    const { LinkPanel } = await import("../components/link/link.js");
+    _activeLink?.destroy?.();
+    _activeLink = null;
+    const panel = new LinkPanel(hostEl, window.kvClient?.apiRequest?.bind(window.kvClient));
+    panel.mount();
+    _activeLink = panel;
+  }
+
+  async function _mountAgentes(hostEl) {
+    const { AgentesPanel } = await import("../components/agentes/agentes.js");
+    _activeAgentes?.destroy?.();
+    _activeAgentes = null;
+    const panel = new AgentesPanel(hostEl, window.kvClient?.apiRequest?.bind(window.kvClient));
+    panel.mount();
+    _activeAgentes = panel;
+  }
+
+  // Aviso de licencia en la pantalla principal: /license/status responde aunque no haya licencia.
+  async function refreshLicenseBanner() {
+    try {
+      const res = await window.kvClient?.apiRequest?.({ method: "GET", path: "/license/status" });
+      dashboard.setLicenseBanner(res?.ok ? res.data : null);
+    } catch (_err) {
+      dashboard.setLicenseBanner(null);
+    }
+  }
+
+  // Estado real de los módulos del equipo: los apagados se marcan en la rejilla con «Apagado».
+  async function refreshModuleStates() {
+    invalidarEstados();
+    const mapa = await cargarEstados(window.kvClient?.apiRequest?.bind(window.kvClient), { force: true });
+    dashboard.setModuleStates(mapa);
+  }
+
+  // Módulo flexible nvr_conector: consulta /nvr/module/status; apagado o ausente => se oculta «Equipos DVR/NVR».
+  async function refreshNvrAvailability() {
+    let enabled = false;
+    try {
+      const res = await window.kvClient?.apiRequest?.({ method: "GET", path: "/nvr/module/status" });
+      enabled = Boolean(res?.ok && res?.data?.enabled === true);
+    } catch (_err) {
+      enabled = false;
+    }
+    dashboard.setNvrEnabled(enabled);
+  }
+
   async function _mountStorage(hostEl) {
     const { StoragePanel } = await import("../components/storage/storage.js");
     _activeStorage?.destroy?.();
@@ -828,20 +978,6 @@ export function initApp() {
     );
     panel.mount();
     _activeRecordSchedule = panel;
-  }
-
-  async function _mountSemantic(hostEl) {
-    const { SemanticPanel } = await import("../components/semantic/semantic.js");
-    _activeSemantic?.destroy?.();
-    _activeSemantic = null;
-
-    const panel = new SemanticPanel(
-      hostEl,
-      window.kvClient?.apiRequest?.bind(window.kvClient),
-      (msg, opts) => toastStack.push(msg, opts)
-    );
-    panel.mount();
-    _activeSemantic = panel;
   }
 
   let _activePlayback = null;
@@ -879,17 +1015,9 @@ export function initApp() {
       // Poller de fondo cada 30s — corre aunque el usuario no toque nada, asi
       // que es un buen punto para detectar sesion vencida sin depender de
       // que haya camaras en vivo abiertas (ver handleAuthExpired). Sin
-      // idToken el main process devuelve error="not_logged_in" directo; con
-      // idToken vencido y refresh fallido, kv:api:request devuelve el 401
-      // que sobrevivio al intento de refresh (ver _requestWithTokenRefresh
-      // en main/ipc/kv-ipc.js).
-      //
-      // kv:api:request es Firebase-only (nunca usa x-view-session, ver
-      // colaboracion/055) — un login manual por codigo NO tiene idToken a
-      // proposito (es un cliente restringido, sin acceso a Comandos/
-      // Alarmas/etc.), asi que este "not_logged_in" es esperado para ese
-      // caso y no significa que la sesion por codigo haya muerto. Antes de
-      // forzar logout, confirma que tampoco haya una sesion por codigo activa.
+      // sesion el main process devuelve error="not_logged_in"; con la sesion
+      // vencida, kv:api:request devuelve el 401. Antes de forzar logout,
+      // confirma que no haya una sesion por clave activa.
       if (r && !r.ok && (r.error === "not_logged_in" || r.status === 401)) {
         const viewSession = await window.kvClient?.getSessionInfo?.();
         if (!viewSession?.logged_in) {
@@ -925,10 +1053,12 @@ export function initApp() {
         state.baseUrl = result.base_url;
         connectionPanel?.setValue?.(state.baseUrl);
 
-        // Si hay una sesión de Google persistida y no pasó el timeout de
-        // inactividad (30 min desde el último cierre), evita pedir login de nuevo.
-        const restore = await window.kvClient?.tryRestoreSession?.();
-        if (restore?.restored) {
+        // La sesión por clave vive en el proceso principal: si la ventana se
+        // recargó (p. ej. al cambiar el idioma) y sigue vigente, se vuelve al
+        // panel sin pedir la clave otra vez.
+        const session = await window.kvClient?.getSessionInfo?.().catch(() => null);
+        if (session?.logged_in) {
+          await bootstrapTranslations().catch(() => {});
           await enterDashboard("Conectado");
           return;
         }
@@ -1031,7 +1161,6 @@ export function initApp() {
           const cfg = await window.kvClient?.getConfig?.() || {};
           if (cfg.base_url) state.baseUrl = cfg.base_url;
         } catch (_) {}
-        state.baseUrl = state.baseUrl || "http://127.0.0.1:2030";
         if (DETACH_INITIAL_GROUP) state.selectedGroup = DETACH_INITIAL_GROUP;
 
         setScreen("viewer");

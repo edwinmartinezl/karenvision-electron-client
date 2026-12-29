@@ -1,12 +1,14 @@
 .kv-dashboard-host {
   width: 100%;
   min-height: 0;
-  overflow: hidden;
+  max-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
-.kv-dashboard-host::-webkit-scrollbar {
-  display: none;
-}
+.kv-dashboard-host::-webkit-scrollbar { width: 10px; }
+.kv-dashboard-host::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.28); border-radius: 8px; }
+.kv-dashboard-host::-webkit-scrollbar-track { background: transparent; }
 
 .status-pill.breadcrumb-container {
   display: flex;
@@ -146,4 +148,14 @@
     padding: 18px;
     grid-template-columns: 1fr;
   }
+}
+
+.kv-adv-switch { display: flex; align-items: center; gap: 8px; margin: 22px 8px 8px; font-size: 13px; color: #c9cbe0; flex-wrap: wrap; }
+.kv-adv-switch small { color: #8f92a8; }
+
+/* Distintivo discreto «Apagado» en la tarjeta de un módulo que el equipo tiene apagado. */
+.module-card.is-off .module-icon, .module-card.is-off .module-content { opacity: .62; }
+.module-off-badge {
+  font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 2px 8px; border-radius: 999px;
+  color: #ffd166; background: rgba(255,209,102,.1); border: 1px solid rgba(255,209,102,.35); white-space: nowrap;
 }

@@ -31,7 +31,7 @@ function generateInstanceId() {
 
 function readClientConfig() {
   const defaults = {
-    base_url: process.env.KV_API_BASE_URL || "http://127.0.0.1:2030",
+    base_url: process.env.KV_API_BASE_URL || "",
     api_key: process.env.KV_API_KEY || null,
     elevation_code: process.env.KV_ELEVATION_CODE || null,
     client_instance_id: null,

@@ -39,7 +39,7 @@ export class ViewGroup {
     // el grid queda reintentando "Reconectando" para siempre y en silencio.
     this.deps = {
       getStreamToken: typeof deps.getStreamToken === "function" ? deps.getStreamToken : null,
-      baseUrl: String(deps.baseUrl || "http://127.0.0.1:2030"),
+      baseUrl: String(deps.baseUrl || ""),
       onDetach: typeof deps.onDetach === "function" ? deps.onDetach : null,
       isDetached: Boolean(deps.isDetached),
       onAuthExpired: typeof deps.onAuthExpired === "function" ? deps.onAuthExpired : null,
@@ -318,7 +318,7 @@ export class ViewGroup {
           <div class="camera-overlay">
             <span class="camera-dot ${tile.statusClass}"></span>
             <span class="camera-channel">${escapeHtml(tile.channel)}</span>
-            <span class="camera-name">${escapeHtml(tile.name)}</span>
+            <span class="camera-name" data-no-i18n>${escapeHtml(tile.name)}</span>
           </div>
           <div class="camera-reconnecting-overlay" data-reconnect-overlay-for="${channelInt}" hidden>
             <div class="camera-reconnecting-box">
@@ -529,10 +529,9 @@ export class ViewGroup {
     if (id != null) { clearTimeout(id); this._watchdogs.delete(channelInt); }
   }
 
-  // No hay idToken (not_logged_in) o el 401 persistió tras el intento de
-  // refresh en main/ipc/kv-ipc.js (play_live_ui_failed + status 401) — en
-  // ambos casos no hay sesión de Google válida y reintentar no sirve de
-  // nada: hay que cerrar sesión y volver a pedir login, no seguir en bucle.
+  // No hay sesión (not_logged_in) o la API respondió 401 — en ambos casos
+  // la sesión por clave venció y reintentar no sirve de nada: hay que
+  // cerrar sesión y volver a pedir la clave, no seguir en bucle.
   _isAuthExpired(tokenResp) {
     if (!tokenResp) return false;
     if (tokenResp.error === "not_logged_in") return true;

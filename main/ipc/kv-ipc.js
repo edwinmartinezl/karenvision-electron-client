@@ -1,6 +1,4 @@
 const { ipcMain, dialog, BrowserWindow } = require("electron");
-const fs   = require("fs");
-const path = require("path");
 
 const {
   normalizeBaseUrl,
@@ -14,43 +12,23 @@ const {
   clearRuntimeSession,
   setRuntimeSession,
   getWindowStats,
-  getSessionInfoPayload,
-  setFirebaseAuth,
-  clearFirebaseAuth,
-  getFirebaseIdToken,
-  getFirebaseSessionInfo,
-  restoreFirebaseAuthIfFresh
+  getSessionInfoPayload
 } = require("../session/runtime-state");
 const { apiRequest, callViewApi } = require("../api/api-client");
 const { createViewerWindow, createDetachedWindow, isDetachedWindowOpen } = require("../windows/viewer-window");
 const { viewerWindows } = require("../windows/window-state");
-const { runGoogleLogin } = require("../auth/google-login-window");
-const { refreshFirebaseToken } = require("../auth/token-refresh");
 const { ensurePlaybackProxy } = require("../playback/playback-proxy");
 const { scheduleCodeSessionRefresh, stopCodeSessionRefresh } = require("../session/code-session-refresh");
-const { checkInternet } = require("../net/connectivity");
 
 const IS_UI_ONLY = process.env.KV_DEV_UI_ONLY === "1";
 
-// Resolve the API key for SDK requests.
-// Priority: provisioned key in config.json → KV_API_KEY env → keys file (dev fallback).
+// API key del cliente: la que entrega el servidor al conectarse (/client/provision, guardada en config.json)
+// o KV_API_KEY. El build ya no busca api_keys.json de desarrollo en el disco (reporte 099).
 function _resolveApiKey() {
   const cfg = readClientConfig();
   if (cfg.api_key) return cfg.api_key;
-
   const envKey = String(process.env.KV_API_KEY || "").trim();
-  if (envKey) return envKey;
-
-  const sdkRoot = String(process.env.KV_SDK_ROOT || "").trim() || "/opt/karenvision_sdk";
-  const keysPath = path.join(sdkRoot, "karenvision", "api", "keys", "api_keys.json");
-  try {
-    const data = JSON.parse(fs.readFileSync(keysPath, "utf8"));
-    const keys = Array.isArray(data && data.keys) ? data.keys : [];
-    const active = keys.find((k) => k.active && k.key);
-    return active ? String(active.key) : null;
-  } catch (_) {
-    return null;
-  }
+  return envKey || null;
 }
 
 // Resolve the elevation PIN for sensitive operations (storage path, restore, etc).
@@ -77,23 +55,6 @@ function _senderHeaders() {
     "x-sender-type": "ui",
     "x-sender-id":   _resolveInstanceId(),
   };
-}
-
-// makeRequest(idToken) arma y ejecuta una request que devuelve { status, ... }.
-// Si la respuesta es 401 (idToken vencido), intenta refreshFirebaseToken()
-// una sola vez y reintenta con el token nuevo. Si el refresh también falla
-// (refreshToken revocado/vencido), propaga el 401 original tal cual — el
-// frontend ya lo maneja (reconexión visual, toasts) sin cambios ahí. Ese es
-// el único caso legítimo de terminar pidiéndole login de nuevo al usuario.
-async function _requestWithTokenRefresh(makeRequest) {
-  let result = await makeRequest(getFirebaseIdToken());
-  if (result.status === 401) {
-    const refreshed = await refreshFirebaseToken();
-    if (refreshed) {
-      result = await makeRequest(getFirebaseIdToken());
-    }
-  }
-  return result;
 }
 
 function createUiOnlyMockLoginBody() {
@@ -136,12 +97,31 @@ function registerKvIpcHandlers() {
     return cached ? { ok: true, ...cached } : { ok: false };
   });
 
+  // Idioma activo y textos de la pantalla, sin sesión: la pantalla de acceso
+  // los necesita antes de entrar (son públicos en la API). Solo estas dos rutas.
+  ipcMain.handle("kv:i18n:fetch", async (_event, payload) => {
+    const what = payload && payload.what;
+    const pathName = what === "status" ? "/system/locale/status"
+      : what === "translations" ? "/system/locale/translations" : null;
+    if (!pathName) return { ok: false, error: "invalid_request" };
+    try {
+      const baseUrl = (runtimeState.session && runtimeState.session.baseUrl)
+        || readClientConfig().base_url
+        || "";
+      const query = what === "translations" ? { locale: String((payload && payload.locale) || "es") } : undefined;
+      const result = await apiRequest({ baseUrl, method: "GET", pathName, query, headers: _senderHeaders() });
+      return { ok: result.okHttp, status: result.status, data: result.data };
+    } catch (err) {
+      return { ok: false, error: "network_error", detail: String(err && err.message ? err.message : err) };
+    }
+  });
+
   ipcMain.handle("kv:i18n:write-cache", async (_event, payload) => {
     const ok = writeI18nCache(payload && payload.locale, (payload && payload.translations) || {});
     return { ok };
   });
 
-  // Auto-discover SDK on localhost by probing common ports from the main process
+  // Reconexión al servidor guardado (ya no se sondean puertos de localhost)
   // (renderer CSP blocks direct fetch to ports not in connect-src).
   ipcMain.handle("kv:client:autodiscover", async () => {
     const cfg = readClientConfig();
@@ -149,13 +129,9 @@ function registerKvIpcHandlers() {
       return { ok: true, found: true, base_url: cfg.base_url, api_key: cfg.api_key, already_provisioned: true };
     }
 
-    const CANDIDATES = [
-      cfg.base_url,
-      "http://127.0.0.1:2130",
-      "http://127.0.0.1:2030",
-      "http://127.0.0.1:2040",
-      "http://127.0.0.1:2050",
-    ].filter(Boolean);
+    // Sin IP incrustada (reporte 101): solo se prueba el servidor que el usuario escribió y guardó antes.
+    // En el primer uso no hay ninguno y la app pide IP:puerto a mano.
+    const CANDIDATES = [cfg.base_url].filter(Boolean);
 
     for (const candidate of CANDIDATES) {
       try {
@@ -184,7 +160,7 @@ function registerKvIpcHandlers() {
   // Called automatically on first run or when api_key is missing from config.
   ipcMain.handle("kv:client:provision", async (_event, payload) => {
     try {
-      const baseUrlRaw = (payload && payload.base_url) || readClientConfig().base_url || "http://127.0.0.1:2030";
+      const baseUrlRaw = (payload && payload.base_url) || readClientConfig().base_url || "";
       const baseUrl = normalizeBaseUrl(baseUrlRaw);
 
       const result = await apiRequest({
@@ -215,17 +191,98 @@ function registerKvIpcHandlers() {
     }
   });
 
+  // Modo NVR: la primera vez se crea la clave (PIN de 6 dígitos) contra el
+  // SDK; después solo se pide esa clave. Ver karenvision/api/routers/view.py.
+  function _setupBaseUrl(payload) {
+    const raw = (payload && payload.base_url) || readClientConfig().base_url || "";
+    return normalizeBaseUrl(raw);
+  }
+
+  ipcMain.handle("kv:view:setup-status", async (_event, payload) => {
+    try {
+      const result = await apiRequest({
+        baseUrl: _setupBaseUrl(payload),
+        method: "GET",
+        pathName: "/view/setup/status",
+      });
+      const body = result.data && typeof result.data === "object" ? result.data : {};
+      if (!result.okHttp || !body.ok) {
+        return { ok: false, error: body.error || "setup_status_failed", status: result.status };
+      }
+      // Desde la Fase 3, "configured" es la primera configuración del equipo (clave + ruta); si ya hay PIN lo dice
+      // "pin_configured". La pantalla de "Crear clave" depende del PIN. Las API anteriores solo traen "configured".
+      const pin = typeof body.pin_configured === "boolean" ? body.pin_configured : body.configured;
+      return { ok: true, configured: Boolean(pin), setup_required: Boolean(body.setup_required) };
+    } catch (err) {
+      return { ok: false, error: "network_error", detail: String(err && err.message ? err.message : err) };
+    }
+  });
+
+  ipcMain.handle("kv:view:setup", async (_event, payload) => {
+    try {
+      const code = String((payload && payload.code) || "").trim();
+      const result = await apiRequest({
+        baseUrl: _setupBaseUrl(payload),
+        method: "POST",
+        pathName: "/view/setup",
+        body: { code },
+      });
+      const body = result.data && typeof result.data === "object" ? result.data : {};
+      if (!result.okHttp || !body.ok) {
+        return { ok: false, error: body.error || "setup_failed", status: result.status };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: "network_error", detail: String(err && err.message ? err.message : err) };
+    }
+  });
+
+  // Primera configuración del servidor desde la app (reporte 101). /setup/volumes y /setup/run solo están abiertos
+  // mientras el servidor no tenga su primera configuración; después exigen sesión.
+  ipcMain.handle("kv:setup:volumes", async (_event, payload) => {
+    try {
+      const result = await apiRequest({ baseUrl: _setupBaseUrl(payload), method: "GET", pathName: "/setup/volumes" });
+      const body = result.data && typeof result.data === "object" ? result.data : {};
+      return result.okHttp && body.ok ? { ok: true, volumes: body.volumes || [] } : { ok: false, error: body.error || "volumes_failed" };
+    } catch (err) {
+      return { ok: false, error: "network_error" };
+    }
+  });
+
+  ipcMain.handle("kv:setup:run", async (_event, payload) => {
+    try {
+      const p = payload || {};
+      const result = await apiRequest({
+        baseUrl: _setupBaseUrl(p), method: "POST", pathName: "/setup/run", timeoutMs: 30000,
+        body: { password: String(p.password || ""), admin_email: String(p.admin_email || ""),
+                storage_path: String(p.storage_path || ""), create: Boolean(p.create) },
+      });
+      const body = result.data && typeof result.data === "object" ? result.data : {};
+      if (!result.okHttp || !body.ok) {
+        // El motivo concreto (p. ej. «Espacio libre insuficiente: 1.7 GB (mínimo 10 GB).») viene en details.
+        const det = body.details;
+        const motivos = (Array.isArray(det) ? det : (det && Array.isArray(det.errors) ? det.errors : []))
+          .map((e) => (e && e.message) || "").filter(Boolean);
+        const message = [body.message, ...motivos].filter(Boolean).join(" ");
+        return { ok: false, error: body.error || "setup_run_failed", message: message || null };
+      }
+      return { ok: true, storage_path: body.storage_path };
+    } catch (err) {
+      return { ok: false, error: "network_error", message: "No se pudo conectar con el servidor." };
+    }
+  });
+
   ipcMain.handle("kv:view:login", async (_event, payload) => {
     try {
       const code = String((payload && payload.code) || "").trim();
       if (IS_UI_ONLY) {
         console.log("[KV][ui-only] handler=kv:view:login enabled");
-        let effectiveBaseUrl = "http://127.0.0.1:2030";
+        let effectiveBaseUrl = "http://ui-only.invalid";
         if (payload && payload.base_url) {
           try {
             effectiveBaseUrl = normalizeBaseUrl(payload.base_url);
           } catch (_err) {
-            effectiveBaseUrl = "http://127.0.0.1:2030";
+            effectiveBaseUrl = "http://ui-only.invalid";
           }
         }
         writeClientConfig(effectiveBaseUrl);
@@ -260,7 +317,10 @@ function registerKvIpcHandlers() {
         return {
           status: result.status,
           ok: false,
-          error: body.error || "login_failed"
+          error: body.error || "login_failed",
+          // Bloqueo por intentos fallidos (ver karenvision/api/services/view_service.py)
+          attempts_left: Number.isFinite(body.attempts_left) ? body.attempts_left : null,
+          retry_after: Number.isFinite(body.retry_after) ? body.retry_after : null
         };
       }
 
@@ -285,45 +345,10 @@ function registerKvIpcHandlers() {
     }
   });
 
-  // Login real con Google vía OAuth 2.0 loopback directo (ver main/auth/,
-  // colaboracion/020). El backend valida el idToken de Firebase resultante
-  // contra los certificados públicos de Google
-  // (karenvision/api/core/firebase_auth.py) — sin token no hay ninguna
-  // request autenticada posible.
-  ipcMain.handle("kv:auth:google-login", async () => {
-    const result = await runGoogleLogin();
-    if (result?.ok && result.idToken) {
-      setFirebaseAuth(result.idToken, result.user, result.refreshToken);
-    }
-    return result;
-  });
-
-  ipcMain.handle("kv:auth:session-info", async () => {
-    return { ok: true, ...getFirebaseSessionInfo() };
-  });
-
-  // Llamado al arrancar la app (antes de mostrar login) — si hay una sesión
-  // de Google persistida y no pasó el timeout de inactividad (30 min desde
-  // el último cierre), la restaura y evita pedir login de nuevo.
-  ipcMain.handle("kv:auth:try-restore-session", async () => {
-    const user = restoreFirebaseAuthIfFresh();
-    return { ok: true, restored: Boolean(user), user };
-  });
-
   ipcMain.handle("kv:view:logout", async () => {
     stopCodeSessionRefresh();
     clearRuntimeSession();
-    clearFirebaseAuth();
     return { ok: true };
-  });
-
-  // Chequeo de conectividad real a internet (no al SDK local, que responde
-  // igual con o sin internet) — usado por login-panel.js para decidir si
-  // ofrece "Continuar con Google" o el login manual por código. Ver
-  // main/net/connectivity.js y colaboracion/054.
-  ipcMain.handle("kv:net:check-internet", async () => {
-    const online = await checkInternet();
-    return { ok: true, online };
   });
 
   ipcMain.handle("kv:dialog:pick-folder", async (event) => {
@@ -367,7 +392,7 @@ function registerKvIpcHandlers() {
         const cfg = readClientConfig();
         const baseUrl = (cfg && typeof cfg.base_url === "string" && cfg.base_url.trim())
           ? cfg.base_url.trim()
-          : "http://127.0.0.1:2030";
+          : "http://ui-only.invalid";
         setRuntimeSession(baseUrl, createUiOnlyMockLoginBody());
       }
       return {
@@ -420,79 +445,49 @@ function registerKvIpcHandlers() {
 
     const baseUrl = (runtimeState.session && runtimeState.session.baseUrl)
       || readClientConfig().base_url
-      || "http://127.0.0.1:2030";
+      || "";
 
     // El endpoint /stream/play/{channel} ya no exige x-api-key (ver
     // karenvision/api/routers/stream.py) — solo el JWT de stream que viaja
     // como Authorization: Bearer. api_key queda como campo informativo.
     const apiKey = _resolveApiKey() || null;
-    const idToken = getFirebaseIdToken();
 
-    // Path A: view session active → /view/state (original flow)
-    if (!IS_UI_ONLY && runtimeState.session && runtimeState.session.sessionToken) {
-      const response = await callViewApi("/view/state", { query: { group } });
-      if (response.ok) {
-        const streams = Array.isArray(response.contract && response.contract.streams)
-          ? response.contract.streams : [];
-        const entry = streams.find((s) => Number(s.channel) === channel);
-        if (entry) {
-          return {
-            ok:         true,
-            channel:    Number(entry.channel),
-            token:      String(entry.token),
-            expires_in: Number(entry.expires_in || 60),
-            play_url:   `${baseUrl}/stream/play/${channel}`,
-            api_key:    apiKey
-          };
-        }
-      }
-    }
-
-    // Path B: no session → POST /play/live/ui, requiere login con Google.
-    if (!idToken) {
-      console.error("[KV][stream:token] no Firebase ID token — falta login");
+    if (IS_UI_ONLY || !(runtimeState.session && runtimeState.session.sessionToken)) {
       return { ok: false, error: "not_logged_in" };
     }
 
-    console.log(`[KV][stream:token] path B — baseUrl=${baseUrl} group=${group} ch=${channel}`);
-    const result = await _requestWithTokenRefresh((token) => apiRequest({
-      baseUrl,
-      method: "POST",
-      pathName: "/play/live/ui",
-      headers: {
-        authorization: `Bearer ${token}`,
-        ..._senderHeaders()
-      },
-      body: { group }
-    }));
-
-    console.log(`[KV][stream:token] play/live/ui status=${result.status} ok=${result.okHttp}`);
-    if (!result.okHttp) {
-      console.error("[KV][stream:token] play_live_ui_failed:", result.data);
-      return { ok: false, error: "play_live_ui_failed", status: result.status };
+    const response = await callViewApi("/view/state", { query: { group } });
+    if (response.ok) {
+      const streams = Array.isArray(response.contract && response.contract.streams)
+        ? response.contract.streams : [];
+      const entry = streams.find((s) => Number(s.channel) === channel);
+      if (entry) {
+        return {
+          ok:         true,
+          channel:    Number(entry.channel),
+          token:      String(entry.token),
+          expires_in: Number(entry.expires_in || 60),
+          play_url:   `${baseUrl}/stream/play/${channel}`,
+          api_key:    apiKey
+        };
+      }
     }
-
-    const contract = result.data || {};
-    const streams  = Array.isArray(contract.streams) ? contract.streams : [];
-    const entry    = streams.find((s) => Number(s.channel) === channel);
-
-    if (!entry) {
-      return { ok: false, error: "channel_not_in_contract" };
+    // Solo un 401 real significa sesión vencida; cualquier otro fallo
+    // (grupo sin cámaras, canal fuera del contrato, cámara caída) no debe
+    // sacar al usuario al login.
+    if (Number(response.status) === 401) {
+      return { ok: false, error: "not_logged_in", status: 401 };
     }
-
     return {
-      ok:         true,
-      channel:    Number(entry.channel),
-      token:      String(entry.token),
-      expires_in: Number(entry.expires_in || 60),
-      play_url:   `${baseUrl}/stream/play/${channel}`,
-      api_key:    apiKey
+      ok: false,
+      error: response.ok ? "channel_not_in_group" : (response.error || "view_state_failed"),
+      status: response.status
     };
   });
 
   // Info del proxy local de Playback (ver main/playback/playback-proxy.js) —
   // <video src="http://127.0.0.1:<port>/serve?path=...&token=..."> pega
-  // directo ahí, que reenvía a /playback/serve con el idToken de Firebase y
+  // directo ahí, que reenvía a /playback/serve con la sesión del PIN y
   // soporta Range requests, así el navegador puede pedir por partes en vez
   // de bajar el segmento entero (~150MB) antes de poder reproducir.
   ipcMain.handle("kv:playback:proxy-info", async () => {
@@ -505,47 +500,31 @@ function registerKvIpcHandlers() {
     const pathName = String((payload && payload.path)   || "/version");
     const body     = (payload && typeof payload.body === "object") ? payload.body : undefined;
     const query    = (payload && typeof payload.query === "object") ? payload.query : undefined;
-    // Algunos endpoints son sincronicos/bloqueantes del lado del servidor
-    // (ffmpeg real en /semantic/extract, llamada real a Gemini en
-    // /semantic/analyze) y tardan mas que el timeout default de 8s — el
-    // caller (renderer) pasa timeoutMs explicito para esos casos
-    // (colaboracion/071). undefined deja el default de apiRequest().
+    // Algunos endpoints tardan mas que el timeout default de 8s — el caller
+    // (renderer) pasa timeoutMs explicito para esos casos. undefined deja el
+    // default de apiRequest().
     const timeoutMs = (payload && Number.isFinite(payload.timeoutMs)) ? payload.timeoutMs : undefined;
+    // Clave maestra del dueño para los comandos destructivos: solo viaja en
+    // la cabecera de esta llamada; no se guarda ni se escribe en ningún registro.
+    const masterKey = (payload && typeof payload.masterKey === "string") ? payload.masterKey : "";
 
     const baseUrl = (runtimeState.session && runtimeState.session.baseUrl)
       || readClientConfig().base_url
-      || "http://127.0.0.1:2030";
+      || "";
 
     const elevationCode = _resolveElevationCode();
-    const idToken = getFirebaseIdToken();
+    const sessionToken = runtimeState.session && runtimeState.session.sessionToken;
+    if (!sessionToken) return { ok: false, error: "not_logged_in" };
 
-    if (!idToken) {
-      // Sin login de Google: si hay una sesion activa por codigo, se usa
-      // como credencial equivalente — ambos logins dan el mismo acceso
-      // (ver karenvision/api/core/firebase_auth.py, colaboracion/071).
-      const sessionToken = runtimeState.session && runtimeState.session.sessionToken;
-      if (!sessionToken) return { ok: false, error: "not_logged_in" };
-
-      const result = await apiRequest({
-        baseUrl, method, pathName, body, query, timeoutMs,
-        headers: {
-          "x-view-session": sessionToken,
-          ..._senderHeaders(),
-          ...(elevationCode ? { "x-kv-secret-code": elevationCode } : {})
-        }
-      });
-      return { ok: result.okHttp, status: result.status, data: result.data };
-    }
-
-    const result = await _requestWithTokenRefresh((token) => apiRequest({
+    const result = await apiRequest({
       baseUrl, method, pathName, body, query, timeoutMs,
       headers: {
-        authorization: `Bearer ${token}`,
+        "x-view-session": sessionToken,
         ..._senderHeaders(),
-        ...(elevationCode ? { "x-kv-secret-code": elevationCode } : {})
+        ...(elevationCode ? { "x-kv-secret-code": elevationCode } : {}),
+        ...(masterKey ? { "x-master-key": masterKey } : {})
       }
-    }));
-
+    });
     return { ok: result.okHttp, status: result.status, data: result.data };
   });
 

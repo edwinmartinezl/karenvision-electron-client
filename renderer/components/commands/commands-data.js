@@ -1,3 +1,7 @@
+import { MODULES_P78 } from "./commands-data-p78.js";
+import { TITULOS_COMANDOS, MODULOS_AJUSTES } from "./titulos-p199c.js";
+import { mejorarComandos } from "./commands-smart.js";
+import { aplicarCamposClaros } from "./commands-campos.js";
 // Command definitions organized by module.
 // Each command maps directly to its API endpoint.
 
@@ -30,7 +34,7 @@ export const MODULES = [
         id: "camera.list",
         title: "Ver todas las cámaras",
         desc: "Muestra la lista completa de cámaras registradas en el sistema.",
-        policy: "developer",
+        policy: "both",
         method: "GET",
         path: "/camera/list",
         actionLabel: "Ver cámaras",
@@ -40,7 +44,7 @@ export const MODULES = [
         id: "camera.update",
         title: "Editar datos de cámara",
         desc: "Cambia la IP, usuario, contraseña u otros datos de una cámara existente.",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/camera/update",
         actionLabel: "Guardar cambios",
@@ -57,7 +61,7 @@ export const MODULES = [
         id: "camera.remove",
         title: "Eliminar cámara",
         desc: "Borra permanentemente una cámara del sistema.",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/camera/remove",
         actionLabel: "Eliminar cámara",
@@ -91,7 +95,7 @@ export const MODULES = [
         id: "storage.path.set",
         title: "Asignar carpeta de grabación",
         desc: "Define la carpeta donde se guardarán las grabaciones de un canal (primera vez).",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/storage/path/set",
         actionLabel: "Asignar carpeta",
@@ -106,7 +110,7 @@ export const MODULES = [
         id: "storage.path.change",
         title: "Cambiar carpeta de grabación",
         desc: "Mueve las grabaciones nuevas a otra carpeta. La grabación se pausa brevemente y continúa sola.",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/storage/path/change",
         actionLabel: "Cambiar carpeta",
@@ -120,7 +124,7 @@ export const MODULES = [
         id: "storage.usage",
         title: "Espacio usado por canal",
         desc: "Consulta cuánto disco está usando cada cámara y cuánto le queda disponible.",
-        policy: "developer",
+        policy: "both",
         method: "GET",
         path: "/storage/usage",
         fields: [
@@ -151,7 +155,7 @@ export const MODULES = [
         id: "service.control",
         title: "Reiniciar / detener grabación",
         desc: "Inicia, detiene o reinicia los servicios de grabación de uno o todos los canales.",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/service/control",
         fields: [
@@ -171,7 +175,7 @@ export const MODULES = [
         id: "channel.status",
         title: "Estado completo del canal",
         desc: "Muestra en una sola vista si el canal tiene cámara, almacenamiento, cuota y grabación activa.",
-        policy: "developer",
+        policy: "both",
         method: "GET",
         path: "/channel/status",
         fields: [
@@ -201,7 +205,7 @@ export const MODULES = [
         id: "timeline.build",
         title: "Reconstruir historial",
         desc: "Vuelve a indexar los archivos de video del canal para actualizar el historial.",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/timeline/build",
         fields: [
@@ -212,7 +216,7 @@ export const MODULES = [
         id: "timeline.clear",
         title: "Borrar historial",
         desc: "Elimina el índice de grabaciones de un canal. Los archivos de video no se borran.",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/timeline/clear",
         fields: [
@@ -296,7 +300,7 @@ export const MODULES = [
         id: "quota.set",
         title: "Asignar cuota de disco",
         desc: "Asigna límite de disco a un canal por primera vez.",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/quota/set",
         actionLabel: "Asignar cuota",
@@ -310,7 +314,7 @@ export const MODULES = [
         id: "quota.change",
         title: "Cambiar cuota de disco",
         desc: "Cambia el límite de disco de un canal que ya tiene cuota asignada.",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/quota/change",
         actionLabel: "Cambiar cuota",
@@ -328,13 +332,6 @@ export const MODULES = [
     title: "Calculadora de disco",
     icon: "🧮",
     commands: [],   // UI especial — montada por _enterCalcPanel (calc.size.time / calc.time.size vía POST /calc/run)
-  },
-
-  {
-    id: "usage",
-    title: "Uso",
-    icon: "📈",
-    commands: [],   // UI especial — montada por _enterUsagePanel (GET /semantic/usage, presupuesto de Gemini, [[073]]-[[075]])
   },
 
   {
@@ -361,28 +358,6 @@ export const MODULES = [
         fields: [],
       },
       {
-        id: "system.mode.status",
-        title: "Modo de operación activo",
-        desc: "Indica si el sistema está en modo normal (producción) o modo técnico (desarrollador).",
-        policy: "both",
-        method: "GET",
-        path: "/system/mode/status",
-        fields: [],
-      },
-      {
-        id: "system.mode.set",
-        title: "Cambiar modo de operación",
-        desc: "Cambia entre modo producción y modo técnico. Requiere código de autorización.",
-        policy: "developer",
-        method: "POST",
-        path: "/system/mode/set",
-        actionLabel: "Cambiar modo",
-        fields: [
-          { key: "mode",  label: "Modo",               type: "select",   options: ["developer","production"], required: true },
-          { key: "token", label: "Código de autorización", type: "password", required: true },
-        ],
-      },
-      {
         id: "system.streams.status",
         title: "Cámaras transmitiendo ahora",
         desc: "Muestra cuántas cámaras están enviando video en este momento.",
@@ -398,7 +373,7 @@ export const MODULES = [
     id: "client",
     title: "Mi sesión",
     icon: "🔑",
-    commands: [],   // UI especial — montada por _enterSessionPanel (sesión de Google + cerrar sesión)
+    commands: [],   // UI especial — montada por _enterSessionPanel (sesión con clave + cerrar sesión)
   },
 
   {
@@ -419,7 +394,7 @@ export const MODULES = [
         id: "api.logs",
         title: "Logs del servidor API",
         desc: "Muestra las últimas líneas del log del servidor API.",
-        policy: "developer",
+        policy: "both",
         method: "GET",
         path: "/api/logs",
         fields: [
@@ -430,7 +405,7 @@ export const MODULES = [
         id: "api.restart",
         title: "Reiniciar servidor API",
         desc: "Reinicia el servidor FastAPI de KarenVision. La conexión se interrumpirá brevemente.",
-        policy: "developer",
+        policy: "both",
         method: "POST",
         path: "/api/restart",
         actionLabel: "Reiniciar servidor",
@@ -439,3 +414,44 @@ export const MODULES = [
     ],
   },
 ];
+
+// P78: paridad 1:1 con el NVR. Los módulos existentes absorben los comandos nuevos; los demás se agregan.
+for (const extra of MODULES_P78) {
+  const mod = MODULES.find(m => m.id === extra.id);
+  if (mod) {
+    const ids = new Set(mod.commands.map(c => c.id));
+    for (const c of extra.commands) if (!ids.has(c.id)) mod.commands.push(c);
+  } else {
+    MODULES.push(extra);
+  }
+}
+
+// Módulos repetidos: se fusionan en uno solo (sin perder comandos).
+const FUSIONES = { "api": "api-server", "licencia": "license", "license_sync": "license", "detection": "deteccion" };
+for (const [desde, hacia] of Object.entries(FUSIONES)) {
+  const i = MODULES.findIndex(m => m.id === desde);
+  const destino = MODULES.find(m => m.id === hacia);
+  if (i < 0 || !destino) continue;
+  const ids = new Set(destino.commands.map(c => c.id));
+  for (const c of MODULES[i].commands) if (!ids.has(c.id)) destino.commands.push(c);
+  MODULES.splice(i, 1);
+}
+// Nombres e iconos propios de los módulos y títulos naturales de los comandos.
+for (const mod of MODULES) {
+  const aj = MODULOS_AJUSTES[mod.id];
+  if (aj) { mod.title = aj.title; mod.icon = aj.icon; }
+  for (const c of mod.commands) {
+    const nuevo = TITULOS_COMANDOS[c.id];
+    if (nuevo) { if (c.actionLabel) c.actionLabel = nuevo; c.title = nuevo; }
+  }
+}
+// Vistas propias del cliente (sin lista de acciones): muestran una descripción en lugar del contador.
+for (const mod of MODULES) {
+  if (mod.id === "calc") mod.desc = "Calcula cuánto espacio de disco necesitas";
+  if (mod.id === "client") mod.desc = "Su acceso y cierre de sesión";
+}
+
+// Interfaz para personas no técnicas: tipos de campo claros y datos técnicos plegados.
+mejorarComandos(MODULES);
+// Formularios claros: etiquetas con palabras de uso diario, listas en lugar de números y lo técnico en «Avanzado».
+aplicarCamposClaros(MODULES);

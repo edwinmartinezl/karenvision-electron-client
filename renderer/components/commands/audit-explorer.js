@@ -57,7 +57,7 @@ export class AuditExplorer {
             <button class="audit-cal-arrow" id="ae-next">›</button>
           </div>
           <div class="audit-cal-grid" id="ae-cal-grid"></div>
-          <div class="audit-cal-foot" id="ae-cal-foot">Selecciona un día</div>
+          <div class="audit-cal-foot" id="ae-cal-foot">Elija un día</div>
         </div>
         <div class="audit-events-panel">
           <div class="audit-events-hdr" id="ae-events-hdr">
@@ -67,7 +67,7 @@ export class AuditExplorer {
             <button class="ae-refresh-btn" id="ae-refresh-btn" title="Actualizar">⟳ Actualizar</button>
           </div>
           <div class="audit-events-list" id="ae-events-list">
-            <div class="audit-ev-empty">← Selecciona un día en el calendario</div>
+            <div class="audit-ev-empty">← Elija un día en el calendario</div>
           </div>
         </div>
       </div>

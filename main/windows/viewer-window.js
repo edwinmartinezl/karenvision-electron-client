@@ -2,6 +2,7 @@ const { BrowserWindow, Menu } = require("electron");
 const path = require("path");
 
 const { applyViewerWindowShapeForState } = require("./window-shape");
+const { fitWindowOptions, clampWindowToWorkArea, keepWindowOnScreen, showAndRaise } = require("./window-fit");
 const {
   viewerWindows,
   windowLifecycleState,
@@ -34,15 +35,14 @@ function syncViewerWindowChromeState(win) {
   sendWindowState(win);
 }
 
+const UI_ZOOM = 0.9;
+
 function createViewerWindow({ useSplash = false, initialGroup = null } = {}) {
   Menu.setApplicationMenu(null);
 
   const win = new BrowserWindow({
-    width: 1100,
-    height: 760,
+    ...fitWindowOptions(1100, 760, 720, 520),
     useContentSize: true,
-    minWidth: 900,
-    minHeight: 620,
     frame: false,
     transparent: true,
     resizable: true,
@@ -59,7 +59,14 @@ function createViewerWindow({ useSplash = false, initialGroup = null } = {}) {
     }
   });
 
+  // Interfaz más compacta: todo (texto, botones, iconos) al 90 %.
+  win.webContents.on("dom-ready", () => {
+    if (!win.isDestroyed()) win.webContents.setZoomFactor(UI_ZOOM);
+  });
+
   viewerWindows.add(win);
+  keepWindowOnScreen(win);
+  win.once("ready-to-show", () => clampWindowToWorkArea(win));
   win.on("resize", () => syncViewerWindowChromeState(win));
   win.on("maximize", () => sendWindowState(win));
   win.on("unmaximize", () => syncViewerWindowChromeState(win));
@@ -87,7 +94,7 @@ function createViewerWindow({ useSplash = false, initialGroup = null } = {}) {
     win.once("ready-to-show", () => {
       syncViewerWindowChromeState(win);
       if (!win.isDestroyed()) {
-        win.show();
+        showAndRaise(win);
         win.webContents.openDevTools({ mode: "detach" });
       }
     });
@@ -130,10 +137,7 @@ function createDetachedWindow({ initialGroup = null } = {}) {
   Menu.setApplicationMenu(null);
 
   const win = new BrowserWindow({
-    width: 860,
-    height: 560,
-    minWidth: 360,
-    minHeight: 280,
+    ...fitWindowOptions(860, 560, 360, 280),
     frame: false,
     transparent: true,
     resizable: true,
@@ -150,7 +154,14 @@ function createDetachedWindow({ initialGroup = null } = {}) {
     }
   });
 
+  // Interfaz más compacta: todo (texto, botones, iconos) al 90 %.
+  win.webContents.on("dom-ready", () => {
+    if (!win.isDestroyed()) win.webContents.setZoomFactor(UI_ZOOM);
+  });
+
   viewerWindows.add(win);
+  keepWindowOnScreen(win);
+  win.once("ready-to-show", () => clampWindowToWorkArea(win));
   win.on("resize",         () => syncViewerWindowChromeState(win));
   win.on("maximize",       () => sendWindowState(win));
   win.on("unmaximize",     () => syncViewerWindowChromeState(win));
@@ -161,7 +172,7 @@ function createDetachedWindow({ initialGroup = null } = {}) {
 
   win.once("ready-to-show", () => {
     syncViewerWindowChromeState(win);
-    if (!win.isDestroyed()) win.show();
+    if (!win.isDestroyed()) showAndRaise(win);
   });
 
   win.on("closed", () => {

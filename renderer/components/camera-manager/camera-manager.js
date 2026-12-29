@@ -1,699 +1,208 @@
-// Camera Manager — gestión completa de cámaras (add / update / delete / scan)
+// Mis cámaras — pantalla por tareas (sin IP, puertos ni canales a la vista). Mismos endpoints /camera/... del NVR.
+import { esc, statusCard, resultCard, button, progressBar, confirmar, formDialog, espera } from "../common/kv-ui.js";
 
-const BRANDS = ["dahua", "hikvision"];
+const ERRORES = {
+  clave_incorrecta: "El usuario o la contraseña de la cámara no son correctos.",
+  ip_inalcanzable: "No encontramos la cámara en esa dirección. Revisa que esté encendida y conectada a la misma red.",
+  puerto_cerrado: "La cámara no acepta conexión de video. Revisa que esté encendida y que el video por red esté activado.",
+  sin_video: "La cámara respondió, pero no pudimos ver su video. Revisa que la marca sea la correcta.",
+  ruta_no_encontrada: "La cámara respondió, pero no pudimos ver su video. Revisa que la marca sea la correcta.",
+  marca_no_soportada: "Por ahora solo funcionan cámaras Dahua y Hikvision.",
+};
+const MARCAS = [{ value: "", label: "No lo sé" }, { value: "dahua", label: "Dahua" }, { value: "hikvision", label: "Hikvision" }];
+const IP_OK = /^(\d{1,3}\.){3}\d{1,3}$|^[a-z0-9][a-z0-9.\-]*$/i;
 
-function esc(v) {
-  return String(v ?? "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function brandBadge(brand) {
-  return `<span class="cm-badge cm-brand">${esc(String(brand || "—").toLowerCase())}</span>`;
+function textoError(res) {
+  const d = res?.data || {};
+  return ERRORES[d.error || d.code] || d.message || "No se pudo completar. Inténtalo de nuevo.";
 }
 
 export class CameraManager {
-  constructor(mountEl, api) {
-    this.mountEl = mountEl;
-    this.api = api;
-    this.rootEl = null;
-    this._cameras = [];
-    this._activeTab = "cameras";
-    this._scanning = false;
-    this._busy = false;
-  }
+  constructor(mountEl, api) { this.mountEl = mountEl; this.api = api; this.rootEl = null; this._cameras = []; }
 
   mount() {
-    const root = document.createElement("div");
-    root.className = "cm-root";
-    root.innerHTML = `
-      <div class="cm-topbar">
-        <nav class="cm-tabs">
-          <button class="cm-tab active" data-tab="cameras">Cámaras</button>
-          <button class="cm-tab" data-tab="scan">Buscar en Red</button>
-        </nav>
-        <div class="cm-topbar-actions" id="cm-topbar-actions">
-          <button class="cm-btn-primary" id="cm-btn-add-single">+ Agregar</button>
-          <button class="cm-btn-secondary" id="cm-btn-add-bulk">Agregar en masa</button>
-          <button class="cm-btn-ghost" id="cm-btn-refresh">↺</button>
-        </div>
-      </div>
+    this.rootEl = document.createElement("div");
+    this.rootEl.className = "cm2-root";
+    this.mountEl.appendChild(this.rootEl);
+    this.lista();
+  }
+  destroy() { this.rootEl?.remove(); this.rootEl = null; }
 
-      <div class="cm-body">
-        <!-- Panel: lista de cámaras -->
-        <div class="cm-panel" id="cm-panel-cameras">
-          <div class="cm-table-wrap" id="cm-camera-table">
-            <div class="cm-empty">Cargando…</div>
-          </div>
-        </div>
-
-        <!-- Panel: escaneo de red -->
-        <div class="cm-panel cm-hidden" id="cm-panel-scan">
-          <div class="cm-scan-topbar">
-            <button class="cm-btn-primary" id="cm-scan-btn">⌕ Escanear Red</button>
-            <span class="cm-scan-hint">Detecta cámaras ONVIF activas en la red local</span>
-          </div>
-          <div class="cm-table-wrap" id="cm-scan-results">
-            <div class="cm-empty">Presiona "Escanear Red" para buscar</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Modal overlay (add / edit / delete / bulk) -->
-      <div class="cm-overlay cm-hidden" id="cm-overlay">
-        <div class="cm-modal" id="cm-modal"></div>
-      </div>
-    `;
-
-    this.mountEl.appendChild(root);
-    this.rootEl = root;
-
-    root.querySelectorAll(".cm-tab").forEach(t =>
-      t.addEventListener("click", () => this._switchTab(t.dataset.tab))
-    );
-    root.querySelector("#cm-btn-add-single").addEventListener("click", () => this._openAddModal());
-    root.querySelector("#cm-btn-add-bulk").addEventListener("click", () => this._openBulkModal());
-    root.querySelector("#cm-btn-refresh").addEventListener("click", () => this._loadCameras());
-    root.querySelector("#cm-scan-btn").addEventListener("click", () => this._startScan());
-    root.querySelector("#cm-overlay").addEventListener("click", e => {
-      if (e.target === root.querySelector("#cm-overlay")) this._closeModal();
-    });
-
-    this._loadCameras();
+  _head(titulo, sub = "") {
+    return `<div class="lk-head"><div><div class="lk-title">${esc(titulo)}</div>${sub ? `<div class="lk-sub">${esc(sub)}</div>` : ""}</div><div class="lk-head-btns"></div></div>`;
   }
 
-  // ─── Tabs ──────────────────────────────────────────────────────────────────
-
-  _switchTab(tab) {
-    this._activeTab = tab;
-    this.rootEl.querySelectorAll(".cm-tab").forEach(el =>
-      el.classList.toggle("active", el.dataset.tab === tab)
-    );
-    this.rootEl.querySelector("#cm-panel-cameras").classList.toggle("cm-hidden", tab !== "cameras");
-    this.rootEl.querySelector("#cm-panel-scan").classList.toggle("cm-hidden", tab !== "scan");
-    const acts = this.rootEl.querySelector("#cm-topbar-actions");
-    acts.style.visibility = tab === "cameras" ? "visible" : "hidden";
-  }
-
-  // ─── Load cameras ──────────────────────────────────────────────────────────
-
-  async _loadCameras() {
-    const wrap = this.rootEl.querySelector("#cm-camera-table");
-    wrap.innerHTML = '<div class="cm-empty"><span class="cm-spin">⟳</span> Cargando…</div>';
+  // ── Lista ────────────────────────────────────────────────────
+  async lista(aviso = null) {
+    const r = this.rootEl; r.innerHTML = ""; r.appendChild(espera("Cargando tus cámaras…"));
     let res;
-    try {
-      res = await this.api({ method: "GET", path: "/camera/list" });
-    } catch (err) {
-      wrap.innerHTML = `<div class="cm-empty cm-err">Error: ${esc(err.message)}</div>`;
-      return;
-    }
-    if (!res.ok) {
-      wrap.innerHTML = `<div class="cm-empty cm-err">Error ${res.status}: ${esc(String(res.data?.detail || res.data?.error || ""))}</div>`;
-      return;
-    }
+    try { res = await this.api({ method: "GET", path: "/camera/list" }); } catch { res = null; }
+    if (!res?.ok) { r.innerHTML = ""; r.appendChild(resultCard({ ok: false, title: "No pudimos ver tus cámaras", text: "Revisa que el equipo esté encendido y conectado.", next: [{ label: "Reintentar", kind: "primary", onClick: () => this.lista() }] })); return; }
     this._cameras = Array.isArray(res.data) ? res.data : [];
-    this._renderCameraTable();
-  }
-
-  _renderCameraTable() {
-    const wrap = this.rootEl.querySelector("#cm-camera-table");
-    if (this._cameras.length === 0) {
-      wrap.innerHTML = `
-        <div class="cm-empty-state">
-          <div class="cm-empty-icon">⬜</div>
-          <div class="cm-empty-msg">No hay cámaras configuradas</div>
-          <button class="cm-btn-primary" id="cm-empty-add">+ Agregar primera cámara</button>
-        </div>`;
-      wrap.querySelector("#cm-empty-add").addEventListener("click", () => this._openAddModal());
+    r.innerHTML = this._head("Mis cámaras", "Aquí agregas, nombras y quitas las cámaras del sistema.");
+    r.querySelector(".lk-head-btns").appendChild(button("＋ Agregar cámara", () => this.asistente(), "primary"));
+    if (aviso) r.appendChild(aviso);
+    if (!this._cameras.length) {
+      r.appendChild(statusCard({ icon: "📹", title: "Aún no tienes cámaras", text: "Pulsa «Agregar cámara» y la buscamos en tu red por ti." }));
       return;
     }
-
-    const rows = this._cameras.map(cam => {
-      const online = cam.enabled !== false;
-      const name = cam.name || "";
-      const ch = cam.channel ?? "—";
-      const brand = String(cam.brand || "").toLowerCase();
-      const ip = cam.ip || "—";
-      const port = cam.rtsp_port || 554;
-      return `
-        <div class="cm-row" data-ch="${ch}">
-          <div class="cm-row-dot ${online ? "on" : "off"}"></div>
-          <div class="cm-row-ch">CH ${esc(String(ch))}</div>
-          <div class="cm-row-name">${name ? esc(name) : `<span class="cm-muted">Sin nombre</span>`}</div>
-          <div class="cm-row-brand">${brandBadge(brand)}</div>
-          <div class="cm-row-ip cm-mono">${esc(ip)}</div>
-          <div class="cm-row-port cm-mono">:${esc(String(port))}</div>
-          <div class="cm-row-status">
-            ${online ? '<span class="cm-pill ok">activa</span>' : '<span class="cm-pill off">sin acceso</span>'}
-          </div>
-          <div class="cm-row-actions">
-            <button class="cm-row-btn edit" data-action="edit" data-ch="${ch}" title="Editar">✎ Editar</button>
-            <button class="cm-row-btn del" data-action="del" data-ch="${ch}" title="Eliminar">✕</button>
-          </div>
-        </div>`;
-    }).join("");
-
-    wrap.innerHTML = `
-      <div class="cm-table-head">
-        <div></div>
-        <div>Canal</div>
-        <div>Nombre</div>
-        <div>Marca</div>
-        <div>IP</div>
-        <div>Puerto</div>
-        <div>Estado</div>
-        <div></div>
-      </div>
-      <div class="cm-table-rows">${rows}</div>`;
-
-    wrap.querySelectorAll("[data-action='edit']").forEach(btn =>
-      btn.addEventListener("click", () => {
-        const cam = this._cameras.find(c => c.channel === Number(btn.dataset.ch));
-        if (cam) this._openEditModal(cam);
-      })
-    );
-    wrap.querySelectorAll("[data-action='del']").forEach(btn =>
-      btn.addEventListener("click", () => {
-        const cam = this._cameras.find(c => c.channel === Number(btn.dataset.ch));
-        if (cam) this._openDeleteModal(cam);
-      })
-    );
+    const grid = document.createElement("div"); grid.className = "cm2-grid"; r.appendChild(grid);
+    this._cameras.forEach((c) => grid.appendChild(this._tarjeta(c)));
   }
 
-  // ─── Modal helpers ─────────────────────────────────────────────────────────
-
-  _showModal(html) {
-    const modal = this.rootEl.querySelector("#cm-modal");
-    modal.innerHTML = html;
-    this.rootEl.querySelector("#cm-overlay").classList.remove("cm-hidden");
-    return modal;
+  _tarjeta(c) {
+    const on = c.enabled !== false, nombre = c.name || `Cámara ${c.channel}`;
+    const d = document.createElement("div"); d.className = "lk-card cm2-card";
+    d.innerHTML = `<div class="lk-card-top"><span class="lk-cam">📹 <span data-no-i18n>${esc(nombre)}</span></span>
+      <span class="lk-badge ${on ? "ok" : "err"}">${on ? "En línea" : "Sin conexión"}</span></div>
+      <details class="cm2-tec"><summary>Datos técnicos</summary>
+        <div class="lk-grid"><div><span class="lk-k">Dirección</span><span class="lk-v">${esc(c.ip || "—")}</span></div>
+        <div><span class="lk-k">Marca</span><span class="lk-v">${esc(c.brand || "—")}</span></div>
+        <div><span class="lk-k">Número</span><span class="lk-v">${esc(c.channel ?? "—")}</span></div></div></details>
+      <div class="lk-actions"></div>`;
+    const a = d.querySelector(".lk-actions");
+    a.appendChild(button("Cambiar nombre", () => this.renombrar(c)));
+    a.appendChild(button("Cambiar acceso", () => this.cambiarAcceso(c)));
+    a.appendChild(button("Quitar", () => this.quitar(c), "danger-o"));
+    return d;
   }
 
-  _closeModal() {
-    this.rootEl.querySelector("#cm-overlay").classList.add("cm-hidden");
-    this.rootEl.querySelector("#cm-modal").innerHTML = "";
+  async renombrar(c) {
+    const v = await formDialog({ title: "Cambiar nombre", text: "Ponle un nombre que reconozcas, como «Entrada» o «Patio».", fields: [{ key: "name", label: "Nombre", value: c.name || "", placeholder: "Ej: Entrada principal", required: true }], ok: "Guardar" });
+    if (!v) return;
+    const res = await this.api({ method: "POST", path: "/camera/name", body: { channel: c.channel, name: v.name } });
+    this.lista(resultCard({ ok: res.ok, title: res.ok ? "Nombre guardado" : "No se pudo cambiar el nombre", text: res.ok ? "" : textoError(res) }));
   }
 
-  _modalStatus(modal, msg, type = "") {
-    const el = modal.querySelector(".cm-modal-status");
-    if (!el) return;
-    el.className = `cm-modal-status ${type}`;
-    el.textContent = msg;
+  async cambiarAcceso(c) {
+    const v = await formDialog({
+      title: "Cambiar acceso de la cámara", text: "Úsalo si cambiaste el usuario o la contraseña en la cámara. Déjalo en blanco lo que no cambie.",
+      fields: [{ key: "user", label: "Usuario de la cámara", value: c.user || "admin" }, { key: "password", label: "Nueva contraseña", type: "password", hint: "Déjala vacía para no cambiarla." }],
+      avanzado: [{ key: "ip", label: "Dirección de la cámara", value: c.ip || "", hint: "Cámbiala solo si la cámara tiene otra dirección ahora." },
+        { key: "rtsp_port", label: "Puerto de video", type: "number", value: c.rtsp_port || 554 },
+        { key: "brand", label: "Marca", type: "select", value: (c.brand || "dahua").toLowerCase(), options: MARCAS.slice(1) }],
+      ok: "Guardar y probar" });
+    if (!v) return;
+    const body = { channel: c.channel };
+    if (v.user && v.user !== (c.user || "admin")) body.user = v.user;
+    if (v.password) body.password = v.password;
+    if (v.ip && v.ip !== c.ip) body.ip = v.ip;
+    if (v.rtsp_port && Number(v.rtsp_port) !== Number(c.rtsp_port || 554)) body.rtsp_port = Number(v.rtsp_port);
+    if (v.brand && v.brand !== (c.brand || "").toLowerCase()) body.brand = v.brand;
+    if (Object.keys(body).length === 1) { this.lista(statusCard({ title: "No hay cambios que guardar" })); return; }
+    this.rootEl.innerHTML = ""; this.rootEl.appendChild(espera("Probando la conexión con la cámara…"));
+    const res = await this.api({ method: "POST", path: "/camera/update", body });
+    this.lista(resultCard({ ok: res.ok, title: res.ok ? "Acceso actualizado" : "No pudimos cambiar el acceso", text: res.ok ? "La cámara responde con los datos nuevos." : textoError(res) }));
   }
 
-  _setBusy(modal, busy, btnId, label, loadingLabel = "Guardando…") {
-    this._busy = busy;
-    const btn = modal.querySelector(btnId);
-    if (!btn) return;
-    btn.disabled = busy;
-    btn.textContent = busy ? loadingLabel : label;
+  async quitar(c) {
+    const n = c.name || `Cámara ${c.channel}`;
+    if (!(await confirmar({ title: `¿Quitar «${n}»?`, text: "Dejará de grabar y se borrará su configuración. Esto no se puede deshacer.", ok: "Sí, quitar" }))) return;
+    this.rootEl.innerHTML = ""; this.rootEl.appendChild(espera("Quitando la cámara…"));
+    const res = await this.api({ method: "POST", path: "/camera/remove", body: { channel: c.channel } });
+    this.lista(resultCard({ ok: res.ok, title: res.ok ? "Cámara quitada" : "No se pudo quitar", text: res.ok ? "" : textoError(res) }));
   }
 
-  // ─── Add single camera ─────────────────────────────────────────────────────
+  // ── Asistente: buscar → acceso → resultado ───────────────────
+  asistente() { this.w = { sel: new Map(), manual: null, user: "admin", password: "", name: "" }; this.paso1(); }
 
-  _nextChannel() {
-    if (!this._cameras.length) return 1;
-    return Math.max(...this._cameras.map(c => Number(c.channel) || 0)) + 1;
+  _shell(n, titulo) {
+    const r = this.rootEl; r.innerHTML = this._head("Agregar cámara");
+    r.appendChild(progressBar(n, 3, ["Buscar", "Acceso", "Listo"]));
+    const body = document.createElement("div"); body.className = "lk-step"; r.appendChild(body);
+    const nav = document.createElement("div"); nav.className = "lk-nav"; r.appendChild(nav);
+    body.innerHTML = `<h3>${esc(titulo)}</h3>`;
+    return { body, nav };
   }
 
-  _openAddModal(prefill = {}) {
-    const brandOpts = BRANDS.map(b =>
-      `<option value="${b}" ${b === (prefill.brand || "dahua") ? "selected" : ""}>${b}</option>`
-    ).join("");
-
-    const nextCh = prefill.channel || this._nextChannel();
-
-    const modal = this._showModal(`
-      <div class="cm-modal-header">
-        <span class="cm-modal-title">Agregar cámara</span>
-        <button class="cm-modal-close" id="cm-mc">✕</button>
-      </div>
-      <div class="cm-modal-body">
-        <div class="cm-form-grid">
-          <div class="cm-field">
-            <label>Marca</label>
-            <select id="f-brand">${brandOpts}</select>
-          </div>
-          <div class="cm-field">
-            <label>Canal</label>
-            <input id="f-channel" type="number" min="1" value="${esc(String(nextCh))}">
-          </div>
-          <div class="cm-field cm-field-wide">
-            <label>IP</label>
-            <input id="f-ip" type="text" placeholder="192.168.1.100" value="${esc(prefill.ip || "")}">
-          </div>
-          <div class="cm-field">
-            <label>Usuario</label>
-            <input id="f-user" type="text" value="${esc(prefill.user || "admin")}">
-          </div>
-          <div class="cm-field">
-            <label>Contraseña</label>
-            <input id="f-password" type="password" placeholder="••••••">
-          </div>
-          <div class="cm-field">
-            <label>Puerto RTSP</label>
-            <input id="f-rtsp" type="number" value="554">
-          </div>
-          <div class="cm-field cm-field-wide">
-            <label>Nombre <span class="cm-muted">(opcional)</span></label>
-            <input id="f-name" type="text" placeholder="Ej: Entrada principal" maxlength="80">
-          </div>
-        </div>
-        <div class="cm-modal-status"></div>
-        <div class="cm-modal-hint">Se realizará una prueba de conexión RTSP antes de guardar.</div>
-      </div>
-      <div class="cm-modal-footer">
-        <button class="cm-btn-ghost" id="cm-cancel">Cancelar</button>
-        <button class="cm-btn-primary" id="cm-save">Agregar cámara</button>
-      </div>
-    `);
-
-    modal.querySelector("#cm-mc").addEventListener("click", () => this._closeModal());
-    modal.querySelector("#cm-cancel").addEventListener("click", () => this._closeModal());
-    modal.querySelector("#cm-save").addEventListener("click", () => this._doAdd(modal));
-    setTimeout(() => modal.querySelector("#f-ip")?.focus(), 60);
-  }
-
-  async _doAdd(modal) {
-    if (this._busy) return;
-    const brand    = modal.querySelector("#f-brand")?.value?.trim();
-    const ip       = modal.querySelector("#f-ip")?.value?.trim();
-    const user     = modal.querySelector("#f-user")?.value?.trim() || "admin";
-    const password = modal.querySelector("#f-password")?.value;
-    const rtsp     = parseInt(modal.querySelector("#f-rtsp")?.value) || 554;
-    const chRaw    = modal.querySelector("#f-channel")?.value?.trim();
-    const channel  = chRaw ? parseInt(chRaw) : undefined;
-    const name     = modal.querySelector("#f-name")?.value?.trim() || undefined;
-
-    if (!ip) { this._modalStatus(modal, "La IP es obligatoria.", "err"); return; }
-    if (!password) { this._modalStatus(modal, "La contraseña es obligatoria.", "err"); return; }
-
-    this._setBusy(modal, true, "#cm-save", "Agregar cámara", "Conectando…");
-    this._modalStatus(modal, "Probando conexión RTSP…", "");
-
-    const body = { brand, ip, user, password, rtsp_port: rtsp, probe_seconds: 3, probe_timeout: 12 };
-    if (channel !== undefined) body.channel = channel;
-
-    let res;
-    try {
-      res = await this.api({ method: "POST", path: "/camera/add", body });
-    } catch (err) {
-      this._setBusy(modal, false, "#cm-save", "Agregar cámara");
-      this._modalStatus(modal, `Error: ${esc(err.message)}`, "err");
-      return;
+  async paso1() {
+    const { body, nav } = this._shell(1, "Busquemos tus cámaras");
+    const cont = document.createElement("div"); body.appendChild(cont); cont.appendChild(espera("Buscando cámaras en tu red… (unos segundos)"));
+    nav.appendChild(button("‹ Cancelar", () => this.lista()));
+    const next = button("Siguiente ›", () => this.paso2(), "primary"); next.disabled = true; nav.appendChild(next);
+    const manualBtn = () => button("Agregar escribiendo su dirección", () => this.manual(), "");
+    let res; try { res = await this.api({ method: "GET", path: "/camera/discover?timeout=3" }); } catch { res = null; }
+    if (!this.rootEl) return;
+    cont.innerHTML = "";
+    const devs = res?.ok && Array.isArray(res.data?.devices) ? res.data.devices : [];
+    if (!devs.length) {
+      cont.appendChild(statusCard({ icon: "🔎", title: "No encontramos cámaras automáticamente", text: "Puede que estén apagadas o en otra red. Puedes agregarla escribiendo su dirección.", actions: [] }));
+      const b = manualBtn(); b.classList.add("primary"); cont.appendChild(b); return;
     }
-
-    if (!res.ok) {
-      this._setBusy(modal, false, "#cm-save", "Agregar cámara");
-      const detail = res.data?.detail || res.data?.error || String(res.status);
-      this._modalStatus(modal, `Error: ${esc(String(detail))}`, "err");
-      return;
-    }
-
-    // If name was given, set it now
-    const addedChannel = res.data?.channel;
-    if (name && addedChannel !== undefined) {
-      try { await this.api({ method: "POST", path: "/camera/name", body: { channel: addedChannel, name } }); }
-      catch (_) {}
-    }
-
-    this._setBusy(modal, false, "#cm-save", "Agregar cámara");
-    this._modalStatus(modal, `✓ Cámara agregada en canal ${addedChannel ?? "—"}`, "ok");
-    setTimeout(() => { this._closeModal(); this._loadCameras(); }, 900);
-  }
-
-  // ─── Edit existing camera ──────────────────────────────────────────────────
-
-  _openEditModal(cam) {
-    const brandOpts = BRANDS.map(b =>
-      `<option value="${b}" ${b === (cam.brand || "dahua") ? "selected" : ""}>${b}</option>`
-    ).join("");
-
-    const modal = this._showModal(`
-      <div class="cm-modal-header">
-        <span class="cm-modal-title">Editar cámara · Canal ${esc(String(cam.channel))}</span>
-        <button class="cm-modal-close" id="cm-mc">✕</button>
-      </div>
-      <div class="cm-modal-body">
-        <div class="cm-form-grid">
-          <div class="cm-field cm-field-wide">
-            <label>Nombre</label>
-            <input id="f-name" type="text" placeholder="Ej: Entrada principal" maxlength="80"
-              value="${esc(cam.name || "")}">
-          </div>
-          <div class="cm-field">
-            <label>Marca</label>
-            <select id="f-brand">${brandOpts}</select>
-          </div>
-          <div class="cm-field cm-field-wide">
-            <label>IP</label>
-            <input id="f-ip" type="text" value="${esc(cam.ip || "")}">
-          </div>
-          <div class="cm-field">
-            <label>Usuario</label>
-            <input id="f-user" type="text" value="${esc(cam.user || "admin")}">
-          </div>
-          <div class="cm-field">
-            <label>Nueva contraseña <span class="cm-muted">(vacío = no cambiar)</span></label>
-            <input id="f-password" type="password" placeholder="••••••">
-          </div>
-          <div class="cm-field">
-            <label>Puerto RTSP</label>
-            <input id="f-rtsp" type="number" value="${esc(String(cam.rtsp_port || 554))}">
-          </div>
-        </div>
-        <div class="cm-modal-status"></div>
-        <div class="cm-modal-hint">Los campos vacíos no se modificarán. El cambio de IP/credenciales re-prueba la conexión.</div>
-      </div>
-      <div class="cm-modal-footer">
-        <button class="cm-btn-ghost" id="cm-cancel">Cancelar</button>
-        <button class="cm-btn-primary" id="cm-save">Guardar cambios</button>
-      </div>
-    `);
-
-    modal.querySelector("#cm-mc").addEventListener("click", () => this._closeModal());
-    modal.querySelector("#cm-cancel").addEventListener("click", () => this._closeModal());
-    modal.querySelector("#cm-save").addEventListener("click", () => this._doEdit(modal, cam));
-    setTimeout(() => modal.querySelector("#f-name")?.focus(), 60);
-  }
-
-  async _doEdit(modal, cam) {
-    if (this._busy) return;
-
-    const name     = modal.querySelector("#f-name")?.value?.trim();
-    const brand    = modal.querySelector("#f-brand")?.value?.trim();
-    const ip       = modal.querySelector("#f-ip")?.value?.trim();
-    const user     = modal.querySelector("#f-user")?.value?.trim();
-    const password = modal.querySelector("#f-password")?.value;
-    const rtsp     = parseInt(modal.querySelector("#f-rtsp")?.value) || 554;
-
-    // Detect what actually changed
-    const nameChanged = name !== undefined && name !== (cam.name || "");
-    const updateBody = { channel: cam.channel };
-    if (brand && brand !== cam.brand) updateBody.brand = brand;
-    if (ip && ip !== cam.ip) updateBody.ip = ip;
-    if (user && user !== (cam.user || "admin")) updateBody.user = user;
-    if (password) updateBody.password = password;
-    if (rtsp !== (cam.rtsp_port || 554)) updateBody.rtsp_port = rtsp;
-
-    const hasConnUpdate = updateBody.brand || updateBody.ip || updateBody.user || updateBody.password || updateBody.rtsp_port;
-    const hasAnyUpdate = hasConnUpdate || nameChanged;
-    if (!hasAnyUpdate) { this._modalStatus(modal, "Sin cambios.", ""); return; }
-
-    this._setBusy(modal, true, "#cm-save", "Guardar cambios", hasConnUpdate ? "Verificando…" : "Guardando…");
-    this._modalStatus(modal, "", "");
-
-    // Update connection fields (requires RTSP probe)
-    if (hasConnUpdate) {
-      const body = { channel: cam.channel, probe_seconds: 3, probe_timeout: 12 };
-      if (updateBody.brand) body.brand = updateBody.brand;
-      if (updateBody.ip) body.ip = updateBody.ip;
-      if (updateBody.user) body.user = updateBody.user;
-      if (updateBody.password) body.password = updateBody.password;
-      if (updateBody.rtsp_port) body.rtsp_port = updateBody.rtsp_port;
-
-      let res;
-      try {
-        res = await this.api({ method: "POST", path: "/camera/update", body });
-      } catch (err) {
-        this._setBusy(modal, false, "#cm-save", "Guardar cambios");
-        this._modalStatus(modal, `Error: ${esc(err.message)}`, "err");
-        return;
-      }
-      if (!res.ok) {
-        this._setBusy(modal, false, "#cm-save", "Guardar cambios");
-        const detail = res.data?.detail || res.data?.error || String(res.status);
-        this._modalStatus(modal, `Error: ${esc(String(detail))}`, "err");
-        return;
-      }
-    }
-
-    // Update name separately (no probe needed)
-    if (nameChanged) {
-      try {
-        await this.api({ method: "POST", path: "/camera/name", body: { channel: cam.channel, name } });
-      } catch (_) {}
-    }
-
-    this._setBusy(modal, false, "#cm-save", "Guardar cambios");
-    this._modalStatus(modal, "✓ Cambios guardados", "ok");
-    setTimeout(() => { this._closeModal(); this._loadCameras(); }, 800);
-  }
-
-  // ─── Delete camera ─────────────────────────────────────────────────────────
-
-  _openDeleteModal(cam) {
-    const name = cam.name || `Canal ${cam.channel}`;
-    const modal = this._showModal(`
-      <div class="cm-modal-header">
-        <span class="cm-modal-title">Eliminar cámara</span>
-        <button class="cm-modal-close" id="cm-mc">✕</button>
-      </div>
-      <div class="cm-modal-body">
-        <div class="cm-del-info">
-          <div class="cm-del-icon">⚠</div>
-          <div>
-            <div class="cm-del-name">${esc(name)}</div>
-            <div class="cm-del-meta">${brandBadge(cam.brand)} Canal ${esc(String(cam.channel))} · ${esc(cam.ip || "")}</div>
-          </div>
-        </div>
-        <div class="cm-del-warn">Se detendrá la grabación y se eliminará la configuración de esta cámara. Esta acción no se puede deshacer.</div>
-        <div class="cm-modal-status"></div>
-      </div>
-      <div class="cm-modal-footer">
-        <button class="cm-btn-ghost" id="cm-cancel">Cancelar</button>
-        <button class="cm-btn-danger" id="cm-del-confirm">Eliminar cámara</button>
-      </div>
-    `);
-
-    modal.querySelector("#cm-mc").addEventListener("click", () => this._closeModal());
-    modal.querySelector("#cm-cancel").addEventListener("click", () => this._closeModal());
-    modal.querySelector("#cm-del-confirm").addEventListener("click", () => this._doDelete(modal, cam));
-  }
-
-  async _doDelete(modal, cam) {
-    if (this._busy) return;
-    this._setBusy(modal, true, "#cm-del-confirm", "Eliminar cámara", "Eliminando…");
-    let res;
-    try {
-      res = await this.api({ method: "POST", path: "/camera/remove", body: { channel: cam.channel } });
-    } catch (err) {
-      this._setBusy(modal, false, "#cm-del-confirm", "Eliminar cámara");
-      this._modalStatus(modal, `Error: ${esc(err.message)}`, "err");
-      return;
-    }
-    if (!res.ok) {
-      this._setBusy(modal, false, "#cm-del-confirm", "Eliminar cámara");
-      const detail = res.data?.detail || res.data?.error || String(res.status);
-      this._modalStatus(modal, `Error: ${esc(String(detail))}`, "err");
-      return;
-    }
-    this._modalStatus(modal, "✓ Cámara eliminada", "ok");
-    setTimeout(() => { this._closeModal(); this._loadCameras(); }, 700);
-  }
-
-  // ─── Bulk add ──────────────────────────────────────────────────────────────
-
-  _openBulkModal() {
-    const brandOpts = BRANDS.map(b =>
-      `<option value="${b}" ${b === "dahua" ? "selected" : ""}>${b}</option>`
-    ).join("");
-
-    const modal = this._showModal(`
-      <div class="cm-modal-header">
-        <span class="cm-modal-title">Agregar cámaras en masa</span>
-        <button class="cm-modal-close" id="cm-mc">✕</button>
-      </div>
-      <div class="cm-modal-body cm-modal-body-scroll">
-        <div class="cm-form-grid cm-form-grid-3">
-          <div class="cm-field">
-            <label>Marca</label>
-            <select id="f-brand">${brandOpts}</select>
-          </div>
-          <div class="cm-field">
-            <label>Usuario</label>
-            <input id="f-user" type="text" value="admin">
-          </div>
-          <div class="cm-field">
-            <label>Puerto RTSP</label>
-            <input id="f-rtsp" type="number" value="554">
-          </div>
-          <div class="cm-field">
-            <label>Canal inicial</label>
-            <input id="f-start-ch" type="number" min="1" value="${this._nextChannel()}">
-          </div>
-          <div class="cm-field">
-            <label>Contraseña</label>
-            <input id="f-password" type="password" placeholder="••••••">
-          </div>
-          <div class="cm-field">
-            <label>Cuota / canal</label>
-            <input id="f-quota" type="text" placeholder="50GB">
-          </div>
-        </div>
-        <div class="cm-field" style="margin-bottom:10px">
-          <label>IPs <span class="cm-muted">(separadas por coma)</span></label>
-          <textarea id="f-ips" rows="2" placeholder="192.168.1.100, 192.168.1.101, 192.168.1.102"></textarea>
-        </div>
-        <div class="cm-form-grid cm-form-grid-2h">
-          <div class="cm-field">
-            <label>Ruta de almacenamiento</label>
-            <input id="f-storage" type="text" placeholder="/mnt/storage">
-          </div>
-          <div class="cm-field">
-            <label>Segmento de grabación</label>
-            <input id="f-segment" type="text" placeholder="60s">
-          </div>
-        </div>
-        <div class="cm-modal-status"></div>
-        <div class="cm-modal-hint">Cada IP se asigna al canal siguiente, en orden a partir del canal inicial.</div>
-      </div>
-      <div class="cm-modal-footer">
-        <button class="cm-btn-ghost" id="cm-cancel">Cancelar</button>
-        <button class="cm-btn-primary" id="cm-save">Agregar todas</button>
-      </div>
-    `);
-
-    modal.querySelector("#cm-mc").addEventListener("click", () => this._closeModal());
-    modal.querySelector("#cm-cancel").addEventListener("click", () => this._closeModal());
-    modal.querySelector("#cm-save").addEventListener("click", () => this._doBulkAdd(modal));
-    setTimeout(() => modal.querySelector("#f-ips")?.focus(), 60);
-  }
-
-  async _doBulkAdd(modal) {
-    if (this._busy) return;
-    const brand       = modal.querySelector("#f-brand")?.value?.trim();
-    const startCh     = parseInt(modal.querySelector("#f-start-ch")?.value) || 1;
-    const user        = modal.querySelector("#f-user")?.value?.trim() || "admin";
-    const password    = modal.querySelector("#f-password")?.value;
-    const rtsp        = parseInt(modal.querySelector("#f-rtsp")?.value) || 554;
-    const ipsRaw      = modal.querySelector("#f-ips")?.value?.trim();
-    const storagePath = modal.querySelector("#f-storage")?.value?.trim();
-    const quota       = modal.querySelector("#f-quota")?.value?.trim();
-    const segment     = modal.querySelector("#f-segment")?.value?.trim();
-
-    if (!ipsRaw)       { this._modalStatus(modal, "Ingresa al menos una IP.", "err"); return; }
-    if (!password)     { this._modalStatus(modal, "La contraseña es obligatoria.", "err"); return; }
-    if (!storagePath)  { this._modalStatus(modal, "La ruta de almacenamiento es obligatoria.", "err"); return; }
-    if (!quota)        { this._modalStatus(modal, "La cuota es obligatoria (ej: 50GB).", "err"); return; }
-    if (!segment)      { this._modalStatus(modal, "El segmento es obligatorio (ej: 60s).", "err"); return; }
-
-    this._setBusy(modal, true, "#cm-save", "Agregar todas", "Procesando…");
-    this._modalStatus(modal, "Agregando cámaras, esto puede tomar un momento…", "");
-
-    let res;
-    try {
-      res = await this.api({
-        method: "POST", path: "/camera/bulk-add",
-        body: { brand, user, password, rtsp_port: rtsp, ips: ipsRaw, start_channel: startCh,
-                storage_path: storagePath, quota, segment }
+    const grid = document.createElement("div"); grid.className = "kvu-cams";
+    devs.forEach((d) => {
+      const ya = d.status === "ya_agregada";
+      const b = document.createElement("button"); b.type = "button"; b.className = "kvu-cam" + (ya ? " off" : ""); b.disabled = ya;
+      b.innerHTML = `<span class="kvu-cam-ic">📹</span><span class="kvu-cam-name">${esc(d.model || d.name || "Cámara")}</span><small>${ya ? "Ya agregada" : esc(d.brand ? d.brand[0].toUpperCase() + d.brand.slice(1) : "Cámara encontrada")}</small>`;
+      b.addEventListener("click", () => {
+        const k = d.ip; if (this.w.sel.has(k)) { this.w.sel.delete(k); b.classList.remove("sel"); } else { this.w.sel.set(k, d); b.classList.add("sel"); }
+        next.disabled = this.w.sel.size === 0;
       });
-    } catch (err) {
-      this._setBusy(modal, false, "#cm-save", "Agregar todas");
-      this._modalStatus(modal, `Error: ${esc(err.message)}`, "err");
-      return;
-    }
-
-    this._setBusy(modal, false, "#cm-save", "Agregar todas");
-
-    if (!res.ok) {
-      const detail = res.data?.detail || res.data?.error || String(res.status);
-      this._modalStatus(modal, `Error: ${esc(String(detail))}`, "err");
-      return;
-    }
-
-    const { ok = 0, fail = 0, total = 0 } = res.data || {};
-    const msg = `✓ ${ok} de ${total} cámaras agregadas${fail > 0 ? `, ${fail} con error` : ""}`;
-    this._modalStatus(modal, msg, fail > 0 ? "" : "ok");
-    setTimeout(() => { this._closeModal(); this._loadCameras(); }, 1200);
+      grid.appendChild(b);
+    });
+    cont.appendChild(grid);
+    const nota = document.createElement("div"); nota.className = "lk-sub"; nota.style.marginTop = "12px"; nota.textContent = "Puedes elegir varias a la vez."; cont.appendChild(nota);
+    const mb = manualBtn(); mb.style.marginTop = "14px"; cont.appendChild(mb);
   }
 
-  // ─── Network scan ──────────────────────────────────────────────────────────
-
-  async _startScan() {
-    if (this._scanning) return;
-    this._scanning = true;
-    const btn  = this.rootEl.querySelector("#cm-scan-btn");
-    const wrap = this.rootEl.querySelector("#cm-scan-results");
-
-    btn.disabled = true;
-    btn.textContent = "⟳ Escaneando…";
-    wrap.innerHTML = '<div class="cm-empty"><span class="cm-spin">⟳</span> Buscando cámaras en la red local…</div>';
-
-    let res;
-    try {
-      res = await this.api({ method: "POST", path: "/camera/scan", body: { timeout: 6 } });
-    } catch (err) {
-      wrap.innerHTML = `<div class="cm-empty cm-err">Error: ${esc(err.message)}</div>`;
-      btn.disabled = false; btn.textContent = "⌕ Escanear Red"; this._scanning = false;
-      return;
-    }
-
-    btn.disabled = false; btn.textContent = "⌕ Escanear Red"; this._scanning = false;
-
-    if (!res.ok) {
-      const detail = res.data?.detail || res.data?.error || String(res.status);
-      wrap.innerHTML = `<div class="cm-empty cm-err">Error: ${esc(String(detail))}</div>`;
-      return;
-    }
-
-    const devices = Array.isArray(res.data?.devices) ? res.data.devices : [];
-    this._renderScanResults(devices, wrap);
+  async manual() {
+    const v = await formDialog({ title: "Agregar escribiendo su dirección", text: "La dirección suele venir en la caja, en la etiqueta o en la aplicación de la cámara. Es un número como 192.168.1.50.",
+      fields: [{ key: "ip", label: "Dirección de la cámara", placeholder: "192.168.1.50", required: true }, { key: "brand", label: "Marca", type: "select", value: "", options: MARCAS }], ok: "Siguiente" });
+    if (!v) return;
+    if (!IP_OK.test(v.ip)) { this.paso1(); this.rootEl.insertBefore(statusCard({ tone: "warn", icon: "⚠️", title: "La dirección no parece válida", text: "Revisa que solo tenga números y puntos, por ejemplo 192.168.1.50." }), this.rootEl.children[2]); return; }
+    this.w.sel = new Map([[v.ip, { ip: v.ip, manual: true, brand: v.brand }]]);
+    this.paso2();
   }
 
-  _renderScanResults(devices, wrap) {
-    if (devices.length === 0) {
-      wrap.innerHTML = '<div class="cm-empty">No se encontraron cámaras en la red</div>';
-      return;
-    }
-
-    const addedIps = new Set(this._cameras.map(c => c.ip));
-    const rows = devices.map(dev => {
-      const ip    = dev.ip || dev.host || "—";
-      const mfr   = dev.manufacturer || dev.brand || "—";
-      const model = dev.model || "";
-      const mac   = dev.mac || "";
-      const added = addedIps.has(ip);
-      return `
-        <div class="cm-row">
-          <div class="cm-row-dot ${added ? "on" : "scan"}"></div>
-          <div class="cm-row-ch"></div>
-          <div class="cm-row-name cm-mono">${esc(ip)}</div>
-          <div class="cm-row-brand">${brandBadge(mfr)}</div>
-          <div class="cm-row-ip">${esc(model)}</div>
-          <div class="cm-row-port cm-mono">${esc(mac)}</div>
-          <div class="cm-row-status">
-            ${added ? '<span class="cm-pill ok">agregada</span>' : '<span class="cm-pill scan">encontrada</span>'}
-          </div>
-          <div class="cm-row-actions">
-            ${added
-              ? `<span class="cm-muted" style="font-size:12px">Ya agregada</span>`
-              : `<button class="cm-row-btn edit scan-add" data-ip="${esc(ip)}" data-brand="${esc(mfr.toLowerCase())}">+ Agregar</button>`
-            }
-          </div>
-        </div>`;
-    }).join("");
-
-    wrap.innerHTML = `
-      <div class="cm-table-head">
-        <div></div><div></div>
-        <div>IP</div><div>Fabricante</div>
-        <div>Modelo</div><div>MAC</div>
-        <div>Estado</div><div></div>
-      </div>
-      <div class="cm-table-rows">${rows}</div>`;
-
-    wrap.querySelectorAll(".scan-add").forEach(btn =>
-      btn.addEventListener("click", () => {
-        const brand = BRANDS.includes(btn.dataset.brand) ? btn.dataset.brand : "dahua";
-        this._openAddModal({ ip: btn.dataset.ip, brand });
-      })
-    );
+  paso2() {
+    const w = this.w, { body, nav } = this._shell(2, "¿Con qué usuario y contraseña entra a la cámara?");
+    const uno = w.sel.size === 1;
+    body.insertAdjacentHTML("beforeend", `<p class="lk-sub">Son los datos que la cámara trae de fábrica o que tú le pusiste. ${uno ? "" : "Se usarán los mismos para todas las que elegiste."}</p>
+      <div class="kvu-form" style="max-width:380px;margin-top:14px">
+      <label class="kvu-field"><span class="kvu-field-l">Usuario de la cámara</span><input class="kvu-input" id="w-user" value="${esc(w.user)}"></label>
+      <label class="kvu-field"><span class="kvu-field-l">Contraseña de la cámara *</span><input class="kvu-input" id="w-pass" type="password" value="${esc(w.password)}"></label>
+      ${uno ? `<label class="kvu-field"><span class="kvu-field-l">Nombre (opcional)</span><input class="kvu-input" id="w-name" placeholder="Ej: Entrada principal" value="${esc(w.name)}"><small class="kvu-field-h">Así la verás en las listas.</small></label>` : ""}</div>
+      <div class="kvu-err-line" id="w-err"></div>`);
+    nav.appendChild(button("‹ Atrás", () => this.paso1()));
+    nav.appendChild(button("Agregar", () => {
+      w.user = body.querySelector("#w-user").value.trim() || "admin"; w.password = body.querySelector("#w-pass").value; w.name = body.querySelector("#w-name")?.value.trim() || "";
+      if (!w.password) { body.querySelector("#w-err").textContent = "Escribe la contraseña de la cámara."; return; }
+      this.paso3();
+    }, "primary"));
+    setTimeout(() => body.querySelector("#w-pass")?.focus(), 50);
   }
 
-  // ─── Destroy ───────────────────────────────────────────────────────────────
+  async _agregarUna(d) {
+    const w = this.w, name = this.w.sel.size === 1 && w.name ? w.name : undefined;
+    if (!d.manual) return this.api({ method: "POST", path: "/camera/discover/add", body: { ip: d.ip, onvif_port: d.onvif_port || 80, user: w.user, password: w.password, ...(name ? { name } : {}) } });
+    const marcas = d.brand ? [d.brand] : ["dahua", "hikvision"]; let res;
+    for (const brand of marcas) {
+      res = await this.api({ method: "POST", path: "/camera/add", body: { brand, ip: d.ip, user: w.user, password: w.password, rtsp_port: 554, ...(name ? { name } : {}) } });
+      const code = res.data?.error || res.data?.code;
+      if (res.ok || ["clave_incorrecta", "ip_inalcanzable", "puerto_cerrado"].includes(code)) break;
+    }
+    return res;
+  }
 
-  destroy() {
-    this.rootEl?.remove();
-    this.rootEl = null;
+  async paso3() {
+    const { body } = this._shell(3, "Agregando…");
+    const lista = [...this.w.sel.values()], salida = [];
+    const info = document.createElement("div"); body.appendChild(info);
+    for (let i = 0; i < lista.length; i++) {
+      info.innerHTML = ""; info.appendChild(espera(lista.length > 1 ? `Agregando la cámara ${i + 1} de ${lista.length}…` : "Agregando la cámara y probando su video… puede tardar un momento"));
+      let res; try { res = await this._agregarUna(lista[i]); } catch { res = { ok: false, data: {} }; }
+      if (!this.rootEl) return;
+      salida.push({ d: lista[i], res });
+    }
+    const buenas = salida.filter((s) => s.res.ok).length;
+    const r = this.rootEl; r.innerHTML = this._head("Agregar cámara");
+    r.appendChild(resultCard({ ok: buenas === salida.length, title: buenas === salida.length ? (buenas > 1 ? `¡Listo! Agregamos ${buenas} cámaras` : "¡Listo! La cámara ya está agregada") : (buenas ? `Agregamos ${buenas} de ${salida.length}` : "No pudimos agregar la cámara"),
+      text: buenas ? "Ya está grabando." : "" }));
+    salida.filter((s) => !s.res.ok).forEach((s) => r.appendChild(statusCard({ tone: "err", icon: "⚠️", title: s.d.model || s.d.ip, text: textoError(s.res) })));
+    const a = document.createElement("div"); a.className = "lk-actions";
+    if (buenas < salida.length) a.appendChild(button("Corregir los datos", () => this.paso2(), "primary"));
+    a.appendChild(button("Agregar otra", () => this.asistente(), buenas === salida.length ? "primary" : ""));
+    a.appendChild(button("Ver mis cámaras", () => this.lista()));
+    r.appendChild(a);
   }
 }

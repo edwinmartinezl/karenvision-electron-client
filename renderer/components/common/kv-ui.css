@@ -1,0 +1,40 @@
+/* Componentes comunes (alto contraste, textos grandes) */
+.kvu-label { font-size: 13px; color: #c9cbe0; margin: 14px 0 8px; font-weight: 600; }
+.kvu-cams { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.kvu-cam { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 10px; background: rgba(255,255,255,.06); border: 2px solid rgba(255,255,255,.14); border-radius: 12px; color: #f2f2f7; cursor: pointer; font-size: 14px; }
+.kvu-cam:hover { border-color: rgba(198,120,240,.6); }
+.kvu-cam.sel { border-color: #c678f0; background: rgba(156,39,232,.22); }
+.kvu-cam-ic { font-size: 30px; }
+.kvu-quick, .kvu-when, .kvu-dur { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.kvu-quick button, .kvu-chip, .kvu-dur-b { padding: 10px 16px; border-radius: 999px; border: 2px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #f2f2f7; font-size: 14px; cursor: pointer; }
+.kvu-quick button.sel, .kvu-dur-b.sel { border-color: #c678f0; background: rgba(156,39,232,.28); }
+.kvu-dur-b:disabled { opacity: .4; cursor: not-allowed; }
+.kvu-when label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #c9cbe0; }
+.kvu-when input { background: #1c1d2b; color: #f2f2f7; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: 8px 10px; font-size: 14px; color-scheme: dark; }
+.kvu-sum { margin-top: 12px; font-size: 14px; color: #e6e6ee; } .kvu-warn { color: #ffd166; }
+.kvu-card { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); margin: 10px 0; }
+.kvu-card-ic { font-size: 26px; } .kvu-card-main { flex: 1; } .kvu-card-title { font-weight: 700; font-size: 15px; color: #f2f2f7; }
+.kvu-card-text { font-size: 13px; color: #c9cbe0; margin-top: 3px; } .kvu-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.kvu-t-ok { border-color: rgba(0,200,83,.5); background: rgba(0,200,83,.1); } .kvu-t-err { border-color: rgba(255,107,107,.55); background: rgba(255,107,107,.1); } .kvu-t-warn { border-color: rgba(255,209,102,.5); background: rgba(255,209,102,.08); }
+.kvu-btn { padding: 10px 18px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #f2f2f7; font-size: 14px; cursor: pointer; }
+.kvu-btn.primary { background: #8e24d6; border-color: #b04ae8; font-weight: 700; } .kvu-btn.danger { background: #c0392b; border-color: #e74c3c; font-weight: 700; }
+.kvu-btn:disabled { opacity: .45; cursor: not-allowed; }
+.kvu-progress { margin: 4px 0 18px; } .kvu-progress-bar { height: 6px; border-radius: 6px; background: rgba(255,255,255,.12); overflow: hidden; } .kvu-progress-bar i { display: block; height: 100%; background: #c678f0; }
+.kvu-progress-txt { margin-top: 6px; font-size: 13px; color: #c9cbe0; }
+.kvu-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 9999; }
+.kvu-dialog { background: #20212f; border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 22px; width: min(420px, 90vw); }
+.kvu-dialog-title { font-size: 17px; font-weight: 700; color: #f2f2f7; margin-bottom: 8px; } .kvu-dialog-text { font-size: 14px; color: #d4d6e6; margin-bottom: 14px; }
+.kvu-dialog-btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.kvu-input { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.3); background: #14151f; color: #f2f2f7; font-size: 15px; }
+.kvu-form { display: flex; flex-direction: column; gap: 12px; } .kvu-field { display: flex; flex-direction: column; gap: 4px; } .kvu-field-l { font-size: 13px; color: #d4d6e6; font-weight: 600; } .kvu-field-h { color: #9ea1b8; font-size: 12px; }
+.kvu-adv { margin-top: 14px; } .kvu-adv summary { cursor: pointer; font-size: 13px; color: #c9cbe0; padding: 4px 0; } .kvu-adv .kvu-form { margin-top: 10px; }
+.kvu-err-line { color: #ff9b9b; font-size: 13px; min-height: 18px; margin-top: 8px; }
+.kvu-wait { display: flex; align-items: center; gap: 10px; padding: 22px 4px; color: #d4d6e6; font-size: 14px; }
+.kvu-spin { width: 18px; height: 18px; border: 3px solid rgba(255,255,255,.2); border-top-color: #c678f0; border-radius: 50%; animation: kvuspin .9s linear infinite; } @keyframes kvuspin { to { transform: rotate(360deg); } }
+select.kvu-input { appearance: auto; color-scheme: dark; }
+
+/* Módulo apagado: tarjeta «Este módulo está apagado» y mensaje de resultado. */
+.kvu-gate { max-width: 760px; }
+.kvu-gate-root { padding-top: 24px; }
+.kvu-gate-msg { min-height: 18px; margin: 4px 4px 0; font-size: 13px; color: #c9cbe0; }
+.kvu-gate-msg.is-err { color: #ff9b9b; }

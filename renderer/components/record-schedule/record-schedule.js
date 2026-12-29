@@ -75,16 +75,15 @@ export class RecordSchedulePanel {
         <div class="sched-header-left">
           <span class="sched-header-icon">🗓️</span>
           <div>
-            <div class="sched-title">Calendario de Grabaciones</div>
-            <div class="sched-badge">REC.SCHEDULE.CAL</div>
+            <div class="sched-title">Programar grabación</div>
           </div>
         </div>
       </div>
 
       <div class="sched-layout">
         <div class="sched-sidebar">
-          <div class="sched-sidebar-title">Canal</div>
-          <input type="text" class="sched-search" id="sched-search" placeholder="Buscar por número, nombre o IP…" autocomplete="off">
+          <div class="sched-sidebar-title">Cámara</div>
+          <input type="text" class="sched-search" id="sched-search" placeholder="Buscar cámara por nombre…" autocomplete="off">
           <div class="sched-channel-list" id="sched-channel-list">
             <div class="sched-empty-hint">Cargando cámaras…</div>
           </div>
@@ -93,7 +92,7 @@ export class RecordSchedulePanel {
         <div class="sched-panel" id="sched-panel">
           <div class="sched-empty-state">
             <div class="sched-empty-icon">🗓️</div>
-            <div class="sched-empty-text">Selecciona un canal para ver su calendario de grabación.</div>
+            <div class="sched-empty-text">Elige una cámara para ver y cambiar a qué horas graba.</div>
           </div>
         </div>
       </div>
@@ -176,12 +175,11 @@ export class RecordSchedulePanel {
       const active = this._selectedChannel === channel;
       return `
         <div class="sched-ch-row${active ? " active" : ""}" data-channel="${esc(String(channel))}">
-          <span class="sched-ch-badge">CH${esc(String(channel))}</span>
+          <span class="sched-ch-badge">📹</span>
           <div class="sched-ch-main">
-            <div class="sched-ch-name">${esc(ch.name || "Sin nombre")}</div>
-            <div class="sched-ch-ip">${esc(ch.ip || "")}</div>
+            <div class="sched-ch-name" data-no-i18n>${esc(ch.name || ("Cámara " + channel))}</div>
           </div>
-          ${configured ? '<span class="sched-ch-configured">● Configurado</span>' : ""}
+          ${configured ? '<span class="sched-ch-configured">● Con horario</span>' : ""}
         </div>
       `;
     }).join("");
@@ -229,25 +227,32 @@ export class RecordSchedulePanel {
     panel.innerHTML = `
       <div class="sched-panel-header">
         <div class="sched-panel-title">Canal ${esc(String(channel))}</div>
-        ${hasBlocks ? `<button class="sched-btn-danger" id="sched-clear-btn" type="button">Borrar todos los bloques del canal</button>` : ""}
+        ${hasBlocks ? `<button class="sched-btn-danger" id="sched-clear-btn" type="button">Quitar todo el horario de esta cámara</button>` : ""}
       </div>
 
       ${hasBlocks ? this._statusCardHtml() : ""}
       ${hasBlocks ? `<div class="sched-week-wrap" id="sched-week"></div>` : ""}
-      ${hasBlocks ? this._tableHtml() : `<div class="sched-empty-channel">Este canal no tiene calendario configurado.</div>`}
+      ${hasBlocks ? this._tableHtml() : `<div class="sched-empty-channel">Esta cámara todavía no tiene un horario programado.</div>`}
 
       <div class="sched-form-wrap">
-        <div class="sched-form-title">Agregar bloque</div>
+        <div class="sched-form-title">Agregar un horario</div>
+        <div class="sched-quick">
+          <button type="button" class="sched-quick-b" data-q="todos">Todos los días</button>
+          <button type="button" class="sched-quick-b" data-q="laboral">Lunes a viernes</button>
+          <button type="button" class="sched-quick-b" data-q="finde">Fin de semana</button>
+          <button type="button" class="sched-quick-b" data-q="noche">Noche (8 pm a 6 am)</button>
+          <button type="button" class="sched-quick-b" data-q="dia24">Las 24 horas</button>
+        </div>
         <div class="sched-day-chips" id="sched-day-chips">
           ${DAYS.map(d => `<button type="button" class="sched-day-chip" data-day="${d.code}">${d.label}</button>`).join("")}
         </div>
         <div class="sched-form-row">
           <div class="sched-form-field">
-            <label for="sched-start">Inicio</label>
+            <label for="sched-start">Desde las</label>
             <input type="time" id="sched-start" value="08:00">
           </div>
           <div class="sched-form-field">
-            <label for="sched-end">Fin</label>
+            <label for="sched-end">Hasta las</label>
             <input type="time" id="sched-end" value="18:00">
           </div>
           <button class="sched-btn-primary" id="sched-add-btn" type="button">+ Agregar</button>
@@ -258,6 +263,14 @@ export class RecordSchedulePanel {
 
     if (hasBlocks) this._renderWeekGrid();
 
+    const _DIAS_Q = { todos: DAY_ORDER, laboral: DAY_ORDER.slice(0, 5), finde: DAY_ORDER.slice(5) };
+    panel.querySelectorAll(".sched-quick-b").forEach(b => b.addEventListener("click", () => {
+      const q = b.dataset.q;
+      const dias = _DIAS_Q[q] || DAY_ORDER;
+      panel.querySelectorAll(".sched-day-chip").forEach(c => c.classList.toggle("active", dias.includes(c.dataset.day)));
+      if (q === "noche") { panel.querySelector("#sched-start").value = "20:00"; panel.querySelector("#sched-end").value = "06:00"; }
+      if (q === "dia24") { panel.querySelector("#sched-start").value = "00:00"; panel.querySelector("#sched-end").value = "23:59"; }
+    }));
     panel.querySelectorAll(".sched-day-chip").forEach(chip => {
       chip.addEventListener("click", () => chip.classList.toggle("active"));
     });
@@ -284,11 +297,11 @@ export class RecordSchedulePanel {
             <div class="sched-metric-value ${active ? "sched-metric-ok" : "sched-metric-muted"}">${active ? "Sí" : "No"}</div>
           </div>
           <div class="sched-metric">
-            <div class="sched-metric-label">Bloque activo</div>
+            <div class="sched-metric-label">Horario en curso</div>
             <div class="sched-metric-value sched-metric-small">${block ? `${esc(daysLabel(block.days))} ${esc(block.start_time)}–${esc(block.end_time)}` : "—"}</div>
           </div>
           <div class="sched-metric">
-            <div class="sched-metric-label">Evaluado</div>
+            <div class="sched-metric-label">Revisado a las</div>
             <div class="sched-metric-value sched-metric-small">${esc(fmtEvaluatedAt(s.evaluated_at))}</div>
           </div>
         </div>
@@ -299,21 +312,19 @@ export class RecordSchedulePanel {
   _tableHtml() {
     const rows = this._blocks.map(b => `
       <div class="sched-table-row">
-        <span class="sched-td sched-td-id">#${esc(String(b.id))}</span>
         <span class="sched-td sched-td-days">${esc(daysLabel(b.days))}</span>
         <span class="sched-td sched-td-time">${esc(b.start_time)}–${esc(b.end_time)}</span>
         <span class="sched-td sched-td-enabled">${b.enabled ? "Sí" : "No"}</span>
-        <button class="sched-td-remove" data-id="${esc(String(b.id))}" type="button" title="Eliminar bloque">✕</button>
+        <button class="sched-td-remove" data-id="${esc(String(b.id))}" type="button" title="Quitar este horario">✕</button>
       </div>
     `).join("");
 
     return `
       <div class="sched-table">
         <div class="sched-table-header">
-          <span class="sched-td sched-td-id">ID</span>
           <span class="sched-td sched-td-days">Días</span>
           <span class="sched-td sched-td-time">Horario</span>
-          <span class="sched-td sched-td-enabled">Habilitado</span>
+          <span class="sched-td sched-td-enabled">Activo</span>
           <span class="sched-td"></span>
         </div>
         ${rows}
@@ -453,7 +464,7 @@ export class RecordSchedulePanel {
     this._renderChannelList();
   }
 
-  // ── Borrar todos los bloques del canal (modal propio, sin confirm()) ────
+  // ── Quitar todo el horario de esta cámara (modal propio, sin confirm()) ────
 
   _showModal(html) {
     const modal = this._root.querySelector("#sched-modal");
@@ -473,7 +484,7 @@ export class RecordSchedulePanel {
     const count = this._blocks.length;
     const modal = this._showModal(`
       <div class="sched-modal-header">
-        <span class="sched-modal-title">Borrar todos los bloques</span>
+        <span class="sched-modal-title">Quitar todo el horario</span>
         <button class="sched-modal-close" id="sched-mc" type="button">✕</button>
       </div>
       <div class="sched-modal-body">
@@ -485,7 +496,7 @@ export class RecordSchedulePanel {
       </div>
       <div class="sched-modal-footer">
         <button class="sched-btn-ghost" id="sched-modal-cancel" type="button">Cancelar</button>
-        <button class="sched-btn-danger" id="sched-modal-confirm" type="button">Borrar todos</button>
+        <button class="sched-btn-danger" id="sched-modal-confirm" type="button">Sí, quitar todo</button>
       </div>
     `);
     modal.querySelector("#sched-mc").addEventListener("click", () => this._closeModal());

@@ -1,9 +1,10 @@
+const fs = require("fs");
+const path = require("path");
 const { app, BrowserWindow, ipcMain, webContents, Menu, clipboard } = require("electron");
 
 const { createAppWindows, handleSplashIntroComplete } = require("./windows/splash-window");
 const { registerWindowIpcHandlers } = require("./ipc/window-ipc");
 const { registerKvIpcHandlers } = require("./ipc/kv-ipc");
-const { touchLastActive } = require("./session/persisted-session");
 const { ensurePlaybackProxy } = require("./playback/playback-proxy");
 
 function initMainProcess() {
@@ -65,14 +66,6 @@ function initMainProcess() {
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });
-
-  // Marca el momento en que se cierra la app — es lo que cuenta para la
-  // ventana de 30 min de inactividad antes de pedir login de nuevo (ver
-  // main/session/persisted-session.js). Además, un touch periódico como
-  // respaldo por si la app se cierra de golpe (crash, kill) sin disparar
-  // before-quit.
-  app.on("before-quit", () => touchLastActive());
-  setInterval(() => touchLastActive(), 5 * 60 * 1000);
 }
 
 module.exports = {

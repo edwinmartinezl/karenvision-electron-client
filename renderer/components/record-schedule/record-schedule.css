@@ -296,7 +296,7 @@
 .sched-table-header,
 .sched-table-row {
   display: grid;
-  grid-template-columns: 54px 1fr 110px 84px 32px;
+  grid-template-columns: 1fr 120px 84px 32px;
   align-items: center;
   gap: 6px;
   padding: 8px 12px;
@@ -497,5 +497,8 @@
   .sched-layout { grid-template-columns: 1fr; }
   .sched-sidebar { border-right: none; border-bottom: 1px solid rgba(255,255,255,0.07); }
   .sched-status-grid { grid-template-columns: 1fr; }
-  .sched-table-header, .sched-table-row { grid-template-columns: 40px 1fr 90px 60px 28px; }
+  .sched-table-header, .sched-table-row { grid-template-columns: 1fr 90px 60px 28px; }
 }
+.sched-quick { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.sched-quick-b { padding: 7px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.07); color: #f2f2f7; font-size: 13px; cursor: pointer; }
+.sched-quick-b:hover { border-color: #c678f0; }

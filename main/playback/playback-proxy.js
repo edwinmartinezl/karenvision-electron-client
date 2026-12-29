@@ -2,8 +2,7 @@ const http = require("http");
 const crypto = require("crypto");
 const { Readable } = require("stream");
 
-const { runtimeState, getFirebaseIdToken } = require("../session/runtime-state");
-const { refreshFirebaseToken } = require("../auth/token-refresh");
+const { runtimeState } = require("../session/runtime-state");
 const { readClientConfig } = require("../config/client-config");
 
 // Servidor local (solo 127.0.0.1, puerto efímero) que hace de proxy
@@ -11,18 +10,10 @@ const { readClientConfig } = require("../config/client-config");
 // se descargaba completo (blob) antes de poder reproducirse — con
 // segmentos de ~150MB, saltar de una hora a otra tardaba varios segundos.
 // /playback/serve ya soporta Range requests (Starlette FileResponse), así
-// que este proxy solo reenvía el header Range + el idToken de Firebase (el
-// <video> nativo no puede mandar headers custom), dejando que el navegador
-// pida por rangos y arranque a reproducir sin bajar el archivo entero.
-//
-// El módulo Semantic ([[050]]) tiene el mismo problema exacto con
-// /semantic/serve (también exige Firebase auth, también soporta Range) —
-// en vez de levantar un segundo servidor efímero, este mismo proxy
-// también atiende la ruta /semantic-serve (ver colaboracion/053). El
-// nombre del archivo/handlers quedó como "playback" por compatibilidad
-// con el resto del cliente (kv:playback:proxy-info, getPlaybackProxyInfo)
-// — no es playback-específico en la práctica, es un proxy autenticado
-// genérico para los endpoints *serve del SDK.
+// que este proxy solo reenvía el header Range + la sesión del login por
+// código (x-view-session; el <video> nativo no puede mandar headers custom),
+// dejando que el navegador pida por rangos y arranque a reproducir sin bajar
+// el archivo entero.
 //
 // El token en la URL (?token=...) es solo para que otro proceso local no
 // pueda pegarle a este puerto y leer grabaciones sin pasar por la app.
@@ -39,19 +30,12 @@ function _senderHeaders() {
 function _baseUrl() {
   return (runtimeState.session && runtimeState.session.baseUrl)
     || readClientConfig().base_url
-    || "http://127.0.0.1:2030";
+    || "";
 }
 
-async function _fetchServe(filePath, rangeHeader, idToken) {
+async function _fetchServe(filePath, rangeHeader, sessionToken) {
   const url = `${_baseUrl()}/playback/serve?path=${encodeURIComponent(filePath)}`;
-  const headers = { authorization: `Bearer ${idToken}`, ..._senderHeaders() };
-  if (rangeHeader) headers["range"] = rangeHeader;
-  return fetch(url, { headers });
-}
-
-async function _fetchSemanticServe(id, rangeHeader, idToken) {
-  const url = `${_baseUrl()}/semantic/serve?id=${encodeURIComponent(id)}`;
-  const headers = { authorization: `Bearer ${idToken}`, ..._senderHeaders() };
+  const headers = { "x-view-session": sessionToken, ..._senderHeaders() };
   if (rangeHeader) headers["range"] = rangeHeader;
   return fetch(url, { headers });
 }
@@ -59,9 +43,7 @@ async function _fetchSemanticServe(id, rangeHeader, idToken) {
 async function _handleRequest(req, res) {
   try {
     const reqUrl = new URL(req.url, "http://127.0.0.1");
-    const isPlayback = reqUrl.pathname === "/serve";
-    const isSemantic = reqUrl.pathname === "/semantic-serve";
-    if (!isPlayback && !isSemantic) {
+    if (reqUrl.pathname !== "/serve") {
       res.writeHead(404).end();
       return;
     }
@@ -71,35 +53,19 @@ async function _handleRequest(req, res) {
       return;
     }
 
-    const filePath = isPlayback ? reqUrl.searchParams.get("path") : null;
-    const semanticId = isSemantic ? reqUrl.searchParams.get("id") : null;
-    if (isPlayback && !filePath) {
-      res.writeHead(400).end();
-      return;
-    }
-    if (isSemantic && !semanticId) {
+    const filePath = reqUrl.searchParams.get("path");
+    if (!filePath) {
       res.writeHead(400).end();
       return;
     }
 
-    const idToken = getFirebaseIdToken();
-    if (!idToken) {
+    const sessionToken = runtimeState.session && runtimeState.session.sessionToken;
+    if (!sessionToken) {
       res.writeHead(401).end();
       return;
     }
 
-    const rangeHeader = req.headers["range"];
-    const fetchServe = (token) => isPlayback
-      ? _fetchServe(filePath, rangeHeader, token)
-      : _fetchSemanticServe(semanticId, rangeHeader, token);
-
-    let upstream = await fetchServe(idToken);
-    if (upstream.status === 401) {
-      const refreshed = await refreshFirebaseToken();
-      if (refreshed) {
-        upstream = await fetchServe(getFirebaseIdToken());
-      }
-    }
+    const upstream = await _fetchServe(filePath, req.headers["range"], sessionToken);
 
     if (!upstream.ok) {
       res.writeHead(upstream.status).end();
